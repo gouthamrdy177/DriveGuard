@@ -11,10 +11,13 @@ from driver_monitoring.backend.database import get_database_runtime, init_databa
 from driver_monitoring.backend.jobs import enqueue_analysis_job
 from driver_monitoring.backend.repositories import AnalysisJobRepository
 from driver_monitoring.backend.schemas import (
+    AnalysisJobListDto,
     AnalysisJobDto,
+    AnalysisSessionListDto,
     AnalysisSessionDto,
     CreateAnalysisJobRequestDto,
     HealthDto,
+    IncidentListDto,
     IncidentDto,
     QueueMetadataDto,
     ReportArtifactDto,
@@ -106,6 +109,26 @@ def create_analysis_job_endpoint(
 
 
 @app.get(
+    "/analysis-jobs",
+    response_model=AnalysisJobListDto,
+    tags=["jobs"],
+    summary="List persisted analysis jobs",
+)
+def list_analysis_jobs(
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    session: Session = Depends(get_db),
+) -> AnalysisJobListDto:
+    items = AnalysisJobRepository(session).list_jobs(status=status, limit=limit)
+    return AnalysisJobListDto(
+        items=[AnalysisJobDto.model_validate(item) for item in items],
+        total=len(items),
+        status_filter=status,
+        limit=limit,
+    )
+
+
+@app.get(
     "/analysis-jobs/{job_id}",
     response_model=AnalysisJobDto,
     tags=["jobs"],
@@ -120,16 +143,20 @@ def get_analysis_job(job_id: str, session: Session = Depends(get_db)) -> Analysi
 
 @app.get(
     "/sessions",
-    response_model=list[AnalysisSessionDto],
+    response_model=AnalysisSessionListDto,
     tags=["sessions"],
     summary="List analysis sessions",
 )
 def list_sessions(
     job_id: Optional[str] = Query(default=None),
     session: Session = Depends(get_db),
-) -> list[AnalysisSessionDto]:
+) -> AnalysisSessionListDto:
     sessions = AnalysisJobRepository(session).list_sessions(job_id)
-    return [AnalysisSessionDto.model_validate(item) for item in sessions]
+    return AnalysisSessionListDto(
+        items=[AnalysisSessionDto.model_validate(item) for item in sessions],
+        total=len(sessions),
+        job_id=job_id,
+    )
 
 
 @app.get(
@@ -147,17 +174,21 @@ def get_session(session_id: str, session: Session = Depends(get_db)) -> Analysis
 
 @app.get(
     "/sessions/{session_id}/incidents",
-    response_model=list[IncidentDto],
+    response_model=IncidentListDto,
     tags=["incidents"],
     summary="List incidents for a session",
 )
-def get_session_incidents(session_id: str, session: Session = Depends(get_db)) -> list[IncidentDto]:
+def get_session_incidents(session_id: str, session: Session = Depends(get_db)) -> IncidentListDto:
     repository = AnalysisJobRepository(session)
     session_record = repository.get_session(session_id)
     if session_record is None:
         raise HTTPException(status_code=404, detail="Analysis session not found.")
     incidents = repository.get_incidents(session_id)
-    return [IncidentDto.model_validate(item) for item in incidents]
+    return IncidentListDto(
+        items=[IncidentDto.model_validate(item) for item in incidents],
+        total=len(incidents),
+        session_id=session_id,
+    )
 
 
 @app.get(

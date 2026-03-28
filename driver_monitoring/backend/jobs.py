@@ -65,7 +65,11 @@ def process_analysis_job(job_id: str, config_path: str = "config.toml") -> None:
             job.total_incidents = batch_report.total_incidents
             job.average_score = batch_report.average_score
             if batch_report.export_json_path:
-                copied_path = copy_artifact_to_backend(batch_report.export_json_path, config_path)
+                copied_path = copy_artifact_to_backend(
+                    batch_report.export_json_path,
+                    config_path,
+                    subdirectory=job.id,
+                )
                 job.batch_report_export_path = copied_path
                 session.add(
                     ReportArtifact(

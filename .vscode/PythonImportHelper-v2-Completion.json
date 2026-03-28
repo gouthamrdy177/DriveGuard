@@ -1682,7 +1682,23 @@
         "documentation": {}
     },
     {
+        "label": "AnalysisJobListDto",
+        "importPath": "driver_monitoring.backend.schemas",
+        "description": "driver_monitoring.backend.schemas",
+        "isExtraImport": true,
+        "detail": "driver_monitoring.backend.schemas",
+        "documentation": {}
+    },
+    {
         "label": "AnalysisJobDto",
+        "importPath": "driver_monitoring.backend.schemas",
+        "description": "driver_monitoring.backend.schemas",
+        "isExtraImport": true,
+        "detail": "driver_monitoring.backend.schemas",
+        "documentation": {}
+    },
+    {
+        "label": "AnalysisSessionListDto",
         "importPath": "driver_monitoring.backend.schemas",
         "description": "driver_monitoring.backend.schemas",
         "isExtraImport": true,
@@ -1707,6 +1723,14 @@
     },
     {
         "label": "HealthDto",
+        "importPath": "driver_monitoring.backend.schemas",
+        "description": "driver_monitoring.backend.schemas",
+        "isExtraImport": true,
+        "detail": "driver_monitoring.backend.schemas",
+        "documentation": {}
+    },
+    {
+        "label": "IncidentListDto",
         "importPath": "driver_monitoring.backend.schemas",
         "description": "driver_monitoring.backend.schemas",
         "isExtraImport": true,
@@ -2883,6 +2907,33 @@
         "documentation": {}
     },
     {
+        "label": "AnalysisJobListDto",
+        "kind": 6,
+        "importPath": "driver_monitoring.backend.schemas",
+        "description": "driver_monitoring.backend.schemas",
+        "peekOfCode": "class AnalysisJobListDto(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n    items: list[AnalysisJobDto]\n    total: int\n    status_filter: Optional[str] = None\n    limit: int\nclass AnalysisSessionListDto(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n    items: list[AnalysisSessionDto]\n    total: int",
+        "detail": "driver_monitoring.backend.schemas",
+        "documentation": {}
+    },
+    {
+        "label": "AnalysisSessionListDto",
+        "kind": 6,
+        "importPath": "driver_monitoring.backend.schemas",
+        "description": "driver_monitoring.backend.schemas",
+        "peekOfCode": "class AnalysisSessionListDto(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n    items: list[AnalysisSessionDto]\n    total: int\n    job_id: Optional[str] = None\nclass IncidentListDto(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n    items: list[IncidentDto]\n    total: int\n    session_id: str",
+        "detail": "driver_monitoring.backend.schemas",
+        "documentation": {}
+    },
+    {
+        "label": "IncidentListDto",
+        "kind": 6,
+        "importPath": "driver_monitoring.backend.schemas",
+        "description": "driver_monitoring.backend.schemas",
+        "peekOfCode": "class IncidentListDto(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n    items: list[IncidentDto]\n    total: int\n    session_id: str\nclass HealthDto(BaseModel):\n    model_config = ConfigDict(extra=\"forbid\")\n    status: str\n    queue_backend: str\n    database_url: str",
+        "detail": "driver_monitoring.backend.schemas",
+        "documentation": {}
+    },
+    {
         "label": "HealthDto",
         "kind": 6,
         "importPath": "driver_monitoring.backend.schemas",
@@ -2896,7 +2947,16 @@
         "kind": 6,
         "importPath": "driver_monitoring.backend.services",
         "description": "driver_monitoring.backend.services",
-        "peekOfCode": "class BackendValidationError(ValueError):\n    pass\ndef store_uploaded_video(session: Session, upload: UploadFile, config_path: str = \"config.toml\") -> UploadedVideo:\n    app_config = load_app_config(config_path)\n    uploads_directory = Path(app_config.backend.uploads_directory)\n    uploads_directory.mkdir(parents=True, exist_ok=True)\n    safe_name = Path(upload.filename or \"video.bin\").name\n    stored_path = uploads_directory / f\"upload_{uuid4()}_{safe_name}\"\n    size_bytes = 0\n    with stored_path.open(\"wb\") as destination:",
+        "peekOfCode": "class BackendValidationError(ValueError):\n    pass\ndef normalize_backend_path(path: str) -> str:\n    return str(Path(path).expanduser().resolve())\ndef store_uploaded_video(session: Session, upload: UploadFile, config_path: str = \"config.toml\") -> UploadedVideo:\n    app_config = load_app_config(config_path)\n    uploads_directory = Path(normalize_backend_path(app_config.backend.uploads_directory))\n    uploads_directory.mkdir(parents=True, exist_ok=True)\n    safe_name = Path(upload.filename or \"video.bin\").name\n    stored_path = uploads_directory / f\"upload_{uuid4()}_{safe_name}\"",
+        "detail": "driver_monitoring.backend.services",
+        "documentation": {}
+    },
+    {
+        "label": "normalize_backend_path",
+        "kind": 2,
+        "importPath": "driver_monitoring.backend.services",
+        "description": "driver_monitoring.backend.services",
+        "peekOfCode": "def normalize_backend_path(path: str) -> str:\n    return str(Path(path).expanduser().resolve())\ndef store_uploaded_video(session: Session, upload: UploadFile, config_path: str = \"config.toml\") -> UploadedVideo:\n    app_config = load_app_config(config_path)\n    uploads_directory = Path(normalize_backend_path(app_config.backend.uploads_directory))\n    uploads_directory.mkdir(parents=True, exist_ok=True)\n    safe_name = Path(upload.filename or \"video.bin\").name\n    stored_path = uploads_directory / f\"upload_{uuid4()}_{safe_name}\"\n    size_bytes = 0\n    with stored_path.open(\"wb\") as destination:",
         "detail": "driver_monitoring.backend.services",
         "documentation": {}
     },
@@ -2905,7 +2965,7 @@
         "kind": 2,
         "importPath": "driver_monitoring.backend.services",
         "description": "driver_monitoring.backend.services",
-        "peekOfCode": "def store_uploaded_video(session: Session, upload: UploadFile, config_path: str = \"config.toml\") -> UploadedVideo:\n    app_config = load_app_config(config_path)\n    uploads_directory = Path(app_config.backend.uploads_directory)\n    uploads_directory.mkdir(parents=True, exist_ok=True)\n    safe_name = Path(upload.filename or \"video.bin\").name\n    stored_path = uploads_directory / f\"upload_{uuid4()}_{safe_name}\"\n    size_bytes = 0\n    with stored_path.open(\"wb\") as destination:\n        while True:\n            chunk = upload.file.read(1024 * 1024)",
+        "peekOfCode": "def store_uploaded_video(session: Session, upload: UploadFile, config_path: str = \"config.toml\") -> UploadedVideo:\n    app_config = load_app_config(config_path)\n    uploads_directory = Path(normalize_backend_path(app_config.backend.uploads_directory))\n    uploads_directory.mkdir(parents=True, exist_ok=True)\n    safe_name = Path(upload.filename or \"video.bin\").name\n    stored_path = uploads_directory / f\"upload_{uuid4()}_{safe_name}\"\n    size_bytes = 0\n    with stored_path.open(\"wb\") as destination:\n        while True:\n            chunk = upload.file.read(1024 * 1024)",
         "detail": "driver_monitoring.backend.services",
         "documentation": {}
     },
@@ -2914,7 +2974,7 @@
         "kind": 2,
         "importPath": "driver_monitoring.backend.services",
         "description": "driver_monitoring.backend.services",
-        "peekOfCode": "def create_analysis_job(session: Session, payload: CreateAnalysisJobRequestDto) -> AnalysisJob:\n    _validate_job_sources(session, payload)\n    job = AnalysisJob(\n        status=\"queued\",\n        source_type=payload.source_type,\n        source_paths=list(payload.source_paths),\n        uploaded_video_ids=list(payload.uploaded_video_ids),\n        config_path=payload.config_path,\n    )\n    return AnalysisJobRepository(session).add(job)",
+        "peekOfCode": "def create_analysis_job(session: Session, payload: CreateAnalysisJobRequestDto) -> AnalysisJob:\n    normalized_source_paths = _normalize_source_paths(payload.source_paths)\n    _validate_job_sources(session, normalized_source_paths, payload)\n    job = AnalysisJob(\n        status=\"queued\",\n        source_type=payload.source_type,\n        source_paths=normalized_source_paths,\n        uploaded_video_ids=list(payload.uploaded_video_ids),\n        config_path=payload.config_path,\n    )",
         "detail": "driver_monitoring.backend.services",
         "documentation": {}
     },
@@ -2950,7 +3010,7 @@
         "kind": 2,
         "importPath": "driver_monitoring.backend.services",
         "description": "driver_monitoring.backend.services",
-        "peekOfCode": "def copy_artifact_to_backend(path: str, config_path: str = \"config.toml\") -> str:\n    app_config = load_app_config(config_path)\n    artifacts_directory = Path(app_config.backend.artifacts_directory)\n    artifacts_directory.mkdir(parents=True, exist_ok=True)\n    source = Path(path)\n    destination = artifacts_directory / source.name\n    if source.exists() and source.resolve() != destination.resolve():\n        shutil.copy2(source, destination)\n        return str(destination)\n    return str(source)",
+        "peekOfCode": "def copy_artifact_to_backend(path: str, config_path: str = \"config.toml\", subdirectory: Optional[str] = None) -> str:\n    app_config = load_app_config(config_path)\n    artifacts_directory = Path(normalize_backend_path(app_config.backend.artifacts_directory))\n    if subdirectory:\n        artifacts_directory = artifacts_directory / subdirectory\n    artifacts_directory.mkdir(parents=True, exist_ok=True)\n    source = Path(normalize_backend_path(path))\n    destination = artifacts_directory / source.name\n    if source.exists() and source.resolve() != destination.resolve():\n        shutil.copy2(source, destination)",
         "detail": "driver_monitoring.backend.services",
         "documentation": {}
     },
@@ -2991,11 +3051,20 @@
         "documentation": {}
     },
     {
+        "label": "list_analysis_jobs",
+        "kind": 2,
+        "importPath": "driver_monitoring.api",
+        "description": "driver_monitoring.api",
+        "peekOfCode": "def list_analysis_jobs(\n    status: Optional[str] = Query(default=None),\n    limit: int = Query(default=20, ge=1, le=200),\n    session: Session = Depends(get_db),\n) -> AnalysisJobListDto:\n    items = AnalysisJobRepository(session).list_jobs(status=status, limit=limit)\n    return AnalysisJobListDto(\n        items=[AnalysisJobDto.model_validate(item) for item in items],\n        total=len(items),\n        status_filter=status,",
+        "detail": "driver_monitoring.api",
+        "documentation": {}
+    },
+    {
         "label": "get_analysis_job",
         "kind": 2,
         "importPath": "driver_monitoring.api",
         "description": "driver_monitoring.api",
-        "peekOfCode": "def get_analysis_job(job_id: str, session: Session = Depends(get_db)) -> AnalysisJobDto:\n    job = AnalysisJobRepository(session).get(job_id)\n    if job is None:\n        raise HTTPException(status_code=404, detail=\"Analysis job not found.\")\n    return AnalysisJobDto.model_validate(job)\n@app.get(\n    \"/sessions\",\n    response_model=list[AnalysisSessionDto],\n    tags=[\"sessions\"],\n    summary=\"List analysis sessions\",",
+        "peekOfCode": "def get_analysis_job(job_id: str, session: Session = Depends(get_db)) -> AnalysisJobDto:\n    job = AnalysisJobRepository(session).get(job_id)\n    if job is None:\n        raise HTTPException(status_code=404, detail=\"Analysis job not found.\")\n    return AnalysisJobDto.model_validate(job)\n@app.get(\n    \"/sessions\",\n    response_model=AnalysisSessionListDto,\n    tags=[\"sessions\"],\n    summary=\"List analysis sessions\",",
         "detail": "driver_monitoring.api",
         "documentation": {}
     },
@@ -3004,7 +3073,7 @@
         "kind": 2,
         "importPath": "driver_monitoring.api",
         "description": "driver_monitoring.api",
-        "peekOfCode": "def list_sessions(\n    job_id: Optional[str] = Query(default=None),\n    session: Session = Depends(get_db),\n) -> list[AnalysisSessionDto]:\n    sessions = AnalysisJobRepository(session).list_sessions(job_id)\n    return [AnalysisSessionDto.model_validate(item) for item in sessions]\n@app.get(\n    \"/sessions/{session_id}\",\n    response_model=AnalysisSessionDto,\n    tags=[\"sessions\"],",
+        "peekOfCode": "def list_sessions(\n    job_id: Optional[str] = Query(default=None),\n    session: Session = Depends(get_db),\n) -> AnalysisSessionListDto:\n    sessions = AnalysisJobRepository(session).list_sessions(job_id)\n    return AnalysisSessionListDto(\n        items=[AnalysisSessionDto.model_validate(item) for item in sessions],\n        total=len(sessions),\n        job_id=job_id,\n    )",
         "detail": "driver_monitoring.api",
         "documentation": {}
     },
@@ -3013,7 +3082,7 @@
         "kind": 2,
         "importPath": "driver_monitoring.api",
         "description": "driver_monitoring.api",
-        "peekOfCode": "def get_session(session_id: str, session: Session = Depends(get_db)) -> AnalysisSessionDto:\n    record = AnalysisJobRepository(session).get_session(session_id)\n    if record is None:\n        raise HTTPException(status_code=404, detail=\"Analysis session not found.\")\n    return AnalysisSessionDto.model_validate(record)\n@app.get(\n    \"/sessions/{session_id}/incidents\",\n    response_model=list[IncidentDto],\n    tags=[\"incidents\"],\n    summary=\"List incidents for a session\",",
+        "peekOfCode": "def get_session(session_id: str, session: Session = Depends(get_db)) -> AnalysisSessionDto:\n    record = AnalysisJobRepository(session).get_session(session_id)\n    if record is None:\n        raise HTTPException(status_code=404, detail=\"Analysis session not found.\")\n    return AnalysisSessionDto.model_validate(record)\n@app.get(\n    \"/sessions/{session_id}/incidents\",\n    response_model=IncidentListDto,\n    tags=[\"incidents\"],\n    summary=\"List incidents for a session\",",
         "detail": "driver_monitoring.api",
         "documentation": {}
     },
@@ -3022,7 +3091,7 @@
         "kind": 2,
         "importPath": "driver_monitoring.api",
         "description": "driver_monitoring.api",
-        "peekOfCode": "def get_session_incidents(session_id: str, session: Session = Depends(get_db)) -> list[IncidentDto]:\n    repository = AnalysisJobRepository(session)\n    session_record = repository.get_session(session_id)\n    if session_record is None:\n        raise HTTPException(status_code=404, detail=\"Analysis session not found.\")\n    incidents = repository.get_incidents(session_id)\n    return [IncidentDto.model_validate(item) for item in incidents]\n@app.get(\n    \"/reports/{artifact_id}\",\n    response_model=ReportArtifactDto,",
+        "peekOfCode": "def get_session_incidents(session_id: str, session: Session = Depends(get_db)) -> IncidentListDto:\n    repository = AnalysisJobRepository(session)\n    session_record = repository.get_session(session_id)\n    if session_record is None:\n        raise HTTPException(status_code=404, detail=\"Analysis session not found.\")\n    incidents = repository.get_incidents(session_id)\n    return IncidentListDto(\n        items=[IncidentDto.model_validate(item) for item in incidents],\n        total=len(incidents),\n        session_id=session_id,",
         "detail": "driver_monitoring.api",
         "documentation": {}
     },

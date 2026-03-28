@@ -1,2 +1,7 @@
 plan.md
 research.md
+apps/driveguard-web/node_modules/
+apps/driveguard-web/dist/
+apps/driveguard-android/.gradle/
+apps/driveguard-android/build/
+apps/driveguard-android/app/build/

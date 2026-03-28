@@ -116,6 +116,31 @@ class AnalysisJobDto(BaseModel):
     artifacts: list[ReportArtifactDto] = Field(default_factory=list)
 
 
+class AnalysisJobListDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AnalysisJobDto]
+    total: int
+    status_filter: Optional[str] = None
+    limit: int
+
+
+class AnalysisSessionListDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[AnalysisSessionDto]
+    total: int
+    job_id: Optional[str] = None
+
+
+class IncidentListDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[IncidentDto]
+    total: int
+    session_id: str
+
+
 class HealthDto(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

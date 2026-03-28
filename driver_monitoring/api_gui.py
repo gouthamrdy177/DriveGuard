@@ -91,6 +91,8 @@ class LocalApiTestApp:
 
         ttk.Button(action_frame, text="Health Check", command=self._health_check).pack(side="left")
         ttk.Button(action_frame, text="Analyze", command=self._analyze).pack(side="left", padx=(8, 0))
+        ttk.Button(action_frame, text="List Jobs", command=self._list_jobs).pack(side="left", padx=(8, 0))
+        ttk.Button(action_frame, text="List Sessions", command=self._list_sessions).pack(side="left", padx=(8, 0))
 
         response_frame = ttk.LabelFrame(container, text="Response", padding=12)
         response_frame.pack(fill="both", expand=True, pady=(12, 0))
@@ -129,6 +131,12 @@ class LocalApiTestApp:
 
     def _health_check(self) -> None:
         self._start_request_thread("GET", "/health", None)
+
+    def _list_jobs(self) -> None:
+        self._start_request_thread("GET", "/analysis-jobs?limit=20", None)
+
+    def _list_sessions(self) -> None:
+        self._start_request_thread("GET", "/sessions", None)
 
     def _analyze(self) -> None:
         use_backend = self.request_mode_var.get() == "backend"

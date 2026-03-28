@@ -149,18 +149,28 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(payload["total_incidents"], 1)
         self.assertEqual(len(payload["sessions"]), 1)
         self.assertEqual(payload["sessions"][0]["score"], 85)
+        self.assertTrue(payload["batch_report_export_path"].endswith("batch.json"))
+        self.assertIn("artifacts", payload)
+
+        jobs_response = self.client.get("/analysis-jobs?limit=20")
+        self.assertEqual(jobs_response.status_code, 200)
+        jobs_payload = jobs_response.json()
+        self.assertEqual(jobs_payload["total"], 1)
+        self.assertEqual(jobs_payload["items"][0]["id"], payload["id"])
 
         sessions_response = self.client.get("/sessions")
         self.assertEqual(sessions_response.status_code, 200)
         sessions_payload = sessions_response.json()
-        self.assertEqual(len(sessions_payload), 1)
-        self.assertEqual(sessions_payload[0]["source_name"], source_path)
+        self.assertEqual(sessions_payload["total"], 1)
+        self.assertEqual(sessions_payload["items"][0]["source_name"], source_path)
+        self.assertTrue(sessions_payload["items"][0]["export_json_path"].endswith("session.json"))
+        self.assertIn(self.temp_path.joinpath("artifacts").name, sessions_payload["items"][0]["export_json_path"])
 
-        incidents_response = self.client.get(f"/sessions/{sessions_payload[0]['id']}/incidents")
+        incidents_response = self.client.get(f"/sessions/{sessions_payload['items'][0]['id']}/incidents")
         self.assertEqual(incidents_response.status_code, 200)
         incidents_payload = incidents_response.json()
-        self.assertEqual(len(incidents_payload), 1)
-        self.assertEqual(incidents_payload[0]["event_type"], "PHONE_USE")
+        self.assertEqual(incidents_payload["total"], 1)
+        self.assertEqual(incidents_payload["items"][0]["event_type"], "PHONE_USE")
 
 
 if __name__ == "__main__":

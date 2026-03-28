@@ -46,6 +46,18 @@ class AnalysisJobRepository:
         )
         return self.session.scalars(stmt).unique().one_or_none()
 
+    def list_jobs(self, status: Optional[str] = None, limit: int = 20) -> list[AnalysisJob]:
+        safe_limit = max(1, min(limit, 200))
+        stmt = (
+            select(AnalysisJob)
+            .options(joinedload(AnalysisJob.sessions), joinedload(AnalysisJob.artifacts))
+            .order_by(AnalysisJob.created_at.desc())
+            .limit(safe_limit)
+        )
+        if status:
+            stmt = stmt.where(AnalysisJob.status == status)
+        return list(self.session.scalars(stmt).unique())
+
     def list_sessions(self, job_id: Optional[str] = None) -> list[AnalysisSession]:
         stmt = (
             select(AnalysisSession)

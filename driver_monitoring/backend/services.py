@@ -18,9 +18,13 @@ class BackendValidationError(ValueError):
     pass
 
 
+def normalize_backend_path(path: str) -> str:
+    return str(Path(path).expanduser().resolve())
+
+
 def store_uploaded_video(session: Session, upload: UploadFile, config_path: str = "config.toml") -> UploadedVideo:
     app_config = load_app_config(config_path)
-    uploads_directory = Path(app_config.backend.uploads_directory)
+    uploads_directory = Path(normalize_backend_path(app_config.backend.uploads_directory))
     uploads_directory.mkdir(parents=True, exist_ok=True)
 
     safe_name = Path(upload.filename or "video.bin").name
@@ -37,7 +41,7 @@ def store_uploaded_video(session: Session, upload: UploadFile, config_path: str 
 
     video = UploadedVideo(
         original_filename=safe_name,
-        stored_path=str(stored_path),
+        stored_path=normalize_backend_path(str(stored_path)),
         content_type=upload.content_type,
         size_bytes=size_bytes,
     )
@@ -45,18 +49,26 @@ def store_uploaded_video(session: Session, upload: UploadFile, config_path: str 
 
 
 def create_analysis_job(session: Session, payload: CreateAnalysisJobRequestDto) -> AnalysisJob:
-    _validate_job_sources(session, payload)
+    normalized_source_paths = _normalize_source_paths(payload.source_paths)
+    _validate_job_sources(session, normalized_source_paths, payload)
     job = AnalysisJob(
         status="queued",
         source_type=payload.source_type,
-        source_paths=list(payload.source_paths),
+        source_paths=normalized_source_paths,
         uploaded_video_ids=list(payload.uploaded_video_ids),
         config_path=payload.config_path,
     )
     return AnalysisJobRepository(session).add(job)
 
 
-def _validate_job_sources(session: Session, payload: CreateAnalysisJobRequestDto) -> None:
+def _normalize_source_paths(source_paths: list[str]) -> list[str]:
+    return [normalize_backend_path(source_path) for source_path in source_paths]
+
+
+def _validate_job_sources(session: Session, source_paths: list[str], payload: CreateAnalysisJobRequestDto) -> None:
+    for source_path in source_paths:
+        if not Path(source_path).exists():
+            raise BackendValidationError(f"Source path does not exist: {source_path}")
     if payload.uploaded_video_ids:
         videos = UploadedVideoRepository(session).list_by_ids(payload.uploaded_video_ids)
         if len(videos) != len(payload.uploaded_video_ids):
@@ -91,10 +103,30 @@ def persist_session_report(
         raise TypeError("Expected SessionReport.")
 
     output_directory = ""
+    export_json_path: Optional[str] = None
+    export_csv_path: Optional[str] = None
     if report.export_json_path:
-        output_directory = str(Path(report.export_json_path).parent)
+        export_json_path = copy_artifact_to_backend(
+            report.export_json_path,
+            config_path=job.config_path,
+            subdirectory=job.id,
+        )
+        output_directory = str(Path(export_json_path).parent)
     elif report.export_csv_path:
-        output_directory = str(Path(report.export_csv_path).parent)
+        export_csv_path = copy_artifact_to_backend(
+            report.export_csv_path,
+            config_path=job.config_path,
+            subdirectory=job.id,
+        )
+        output_directory = str(Path(export_csv_path).parent)
+    if report.export_csv_path and export_csv_path is None:
+        export_csv_path = copy_artifact_to_backend(
+            report.export_csv_path,
+            config_path=job.config_path,
+            subdirectory=job.id,
+        )
+        if not output_directory:
+            output_directory = str(Path(export_csv_path).parent)
 
     session_row = AnalysisSession(
         job_id=job.id,
@@ -106,8 +138,8 @@ def persist_session_report(
         penalties={key: int(value) for key, value in report.score_result.penalties.items()},
         event_counts={key: int(value) for key, value in report.event_counts.items()},
         output_directory=output_directory,
-        export_json_path=report.export_json_path,
-        export_csv_path=report.export_csv_path,
+        export_json_path=export_json_path,
+        export_csv_path=export_csv_path,
     )
     session.add(session_row)
     session.flush()
@@ -127,22 +159,22 @@ def persist_session_report(
             )
         )
 
-    if report.export_json_path:
+    if export_json_path:
         session.add(
             ReportArtifact(
                 job_id=job.id,
                 session_id=session_row.id,
                 artifact_type="session_json",
-                path=report.export_json_path,
+                path=export_json_path,
             )
         )
-    if report.export_csv_path:
+    if export_csv_path:
         session.add(
             ReportArtifact(
                 job_id=job.id,
                 session_id=session_row.id,
                 artifact_type="session_csv",
-                path=report.export_csv_path,
+                path=export_csv_path,
             )
         )
 
@@ -150,13 +182,15 @@ def persist_session_report(
     return session_row
 
 
-def copy_artifact_to_backend(path: str, config_path: str = "config.toml") -> str:
+def copy_artifact_to_backend(path: str, config_path: str = "config.toml", subdirectory: Optional[str] = None) -> str:
     app_config = load_app_config(config_path)
-    artifacts_directory = Path(app_config.backend.artifacts_directory)
+    artifacts_directory = Path(normalize_backend_path(app_config.backend.artifacts_directory))
+    if subdirectory:
+        artifacts_directory = artifacts_directory / subdirectory
     artifacts_directory.mkdir(parents=True, exist_ok=True)
-    source = Path(path)
+    source = Path(normalize_backend_path(path))
     destination = artifacts_directory / source.name
     if source.exists() and source.resolve() != destination.resolve():
         shutil.copy2(source, destination)
-        return str(destination)
-    return str(source)
+        return normalize_backend_path(str(destination))
+    return normalize_backend_path(str(source))

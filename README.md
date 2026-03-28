@@ -22,6 +22,8 @@ The current solution includes:
 
 - a **desktop GUI** built with Tkinter
 - a **persistent FastAPI backend** with Swagger / ReDoc
+- a **separate Vue 3 + TypeScript + Vite + Bootstrap web client scaffold**
+- a **separate Android client scaffold** for the future mobile demo flow
 - a **generic object detection layer** based on Ultralytics YOLOv8
 - a **specialized seatbelt detector** loaded as an optional second YOLO model
 - a **tracking layer** based on DeepSORT
@@ -71,6 +73,18 @@ At a high level, the system supports this flow:
 - upload endpoint for local video ingestion
 - queue-backed or inline analysis execution
 - worker entry point for Redis-backed processing
+
+### Future Demo Clients
+
+- `apps/driveguard-web`
+  - Vue 3
+  - TypeScript only
+  - Vite
+  - Bootstrap
+- `apps/driveguard-android`
+  - Kotlin
+  - Jetpack Compose
+  - Android Studio style project structure
 
 ### Vision Pipeline
 
@@ -354,6 +368,7 @@ Then use:
 
 - `GET /health`
 - `POST /videos`
+- `GET /analysis-jobs`
 - `POST /analysis-jobs`
 - `GET /analysis-jobs/{id}`
 - `GET /sessions`
@@ -380,6 +395,12 @@ For immediate non-persistent testing, the development endpoints remain available
   - consumed by `python -m driver_monitoring.worker`
 - `rq`
   - optional RQ-based mode for compatible deployment environments
+
+For the current MVP path, the intended policy is:
+
+- `inline` first for local simplicity
+- `redis` second when async demo behavior is needed
+- `rq` optional only
 
 ### Worker
 
