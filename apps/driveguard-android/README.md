@@ -1,4 +1,4 @@
-# DriveGuard Android
+# DriveGuard-android
 
 This folder contains the future Android MVP client for DriveGuard AI.
 
