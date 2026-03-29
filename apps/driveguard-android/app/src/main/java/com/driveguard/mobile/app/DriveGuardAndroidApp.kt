@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -18,6 +19,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.driveguard.mobile.drive.session.ui.DriveSessionRoute
 import com.driveguard.mobile.home.ui.HomeRoute
 import com.driveguard.mobile.settings.data.BackendSettingsRepository
 import com.driveguard.mobile.settings.ui.BackendSettingsRoute
@@ -32,6 +34,16 @@ fun DriveGuardAndroidApp() {
             icon = {
                 Icon(
                     imageVector = Icons.Outlined.Home,
+                    contentDescription = null,
+                )
+            },
+        ),
+        TopLevelDestination(
+            route = DriveGuardRoute.DriveSession,
+            label = "Drive",
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Videocam,
                     contentDescription = null,
                 )
             },
@@ -85,7 +97,15 @@ fun DriveGuardAndroidApp() {
             composable(DriveGuardRoute.Home.route) {
                 HomeRoute(
                     repository = BackendSettingsRepository.fromCurrentContext(),
+                    onOpenDriveSession = {
+                        navController.navigate(DriveGuardRoute.DriveSession.route) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
+            }
+            composable(DriveGuardRoute.DriveSession.route) {
+                DriveSessionRoute()
             }
             composable(DriveGuardRoute.Settings.route) {
                 BackendSettingsRoute(

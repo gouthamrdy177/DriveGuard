@@ -31,6 +31,7 @@ import com.driveguard.mobile.settings.data.BackendSettingsRepository
 @Composable
 fun HomeRoute(
     repository: BackendSettingsRepository,
+    onOpenDriveSession: () -> Unit,
 ) {
     val backendUrl = repository.rememberBackendUrl()
 
@@ -50,7 +51,7 @@ fun HomeRoute(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = "DriveGuard Android",
+                text = "DriveGuard-android",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -77,12 +78,11 @@ fun HomeRoute(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
-                    onClick = { },
+                    onClick = onOpenDriveSession,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
-                    enabled = false,
                 ) {
-                    Text("Drive session soon")
+                    Text("Open drive session")
                 }
                 OutlinedButton(
                     onClick = { },
