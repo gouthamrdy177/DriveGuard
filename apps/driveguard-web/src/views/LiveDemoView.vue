@@ -2,10 +2,14 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
+import busCockpitDemoUrl from "../assets/bus-cockpit-demo.svg";
 import FlowTimeline from "../components/FlowTimeline.vue";
 import SourceBadge from "../components/SourceBadge.vue";
 import { useAnalysisSubmission } from "../composables/useAnalysisSubmission";
 import { buildJobTimeline } from "../utils/analysisPresentation";
+
+type DemoSceneMode = "standard" | "bus_cockpit";
+type SeatbeltMode = "off" | "on";
 
 const router = useRouter();
 
@@ -17,6 +21,8 @@ const preparingCamera = ref<boolean>(false);
 const recordedPreviewUrl = ref<string>("");
 const recordingDuration = ref<number>(12);
 const elapsedSeconds = ref<number>(0);
+const sceneMode = ref<DemoSceneMode>("bus_cockpit");
+const seatbeltMode = ref<SeatbeltMode>("off");
 
 let mediaStream: MediaStream | null = null;
 let mediaRecorder: MediaRecorder | null = null;
@@ -57,6 +63,7 @@ const mediaSupported = computed<boolean>(() => {
 });
 const canStartRecording = computed<boolean>(() => mediaSupported.value && !recording.value && !loading.value);
 const canStopRecording = computed<boolean>(() => recording.value);
+const cockpitSceneActive = computed<boolean>(() => sceneMode.value === "bus_cockpit");
 const recordingProgress = computed<number>(() => {
   if (!recording.value || recordingDuration.value <= 0) {
     return 0;
@@ -64,6 +71,16 @@ const recordingProgress = computed<number>(() => {
   return Math.min(100, Math.round((elapsedSeconds.value / recordingDuration.value) * 100));
 });
 const recordingProgressStyle = computed(() => ({ width: `${recordingProgress.value}%` }));
+const livePreviewShellClass = computed(() => ({
+  "live-preview-shell-cockpit": cockpitSceneActive.value,
+}));
+const livePreviewShellStyle = computed<Record<string, string>>(() => {
+  const styles: Record<string, string> = {};
+  if (cockpitSceneActive.value) {
+    styles["--cockpit-demo-bg"] = `url("${busCockpitDemoUrl}")`;
+  }
+  return styles;
+});
 const liveStatusLabel = computed<string>(() => {
   if (!mediaSupported.value) {
     return "This browser does not support the required camera APIs.";
@@ -72,13 +89,13 @@ const liveStatusLabel = computed<string>(() => {
     return `Recording in progress: ${elapsedSeconds.value.toFixed(1)}s / ${recordingDuration.value}s`;
   }
   if (cameraReady.value) {
-    return "Camera armed and ready.";
+    return cockpitSceneActive.value ? "Cockpit demo feed armed and ready." : "Camera armed and ready.";
   }
   return "Camera not armed yet.";
 });
 const captureStateLabel = computed<string>(() => {
   if (preparingCamera.value) {
-    return "Preparing camera access…";
+    return "Preparing camera access...";
   }
   if (recording.value) {
     return "Live browser recording in progress.";
@@ -87,6 +104,49 @@ const captureStateLabel = computed<string>(() => {
     return "Latest browser capture is ready and already submitted.";
   }
   return "No clip captured yet.";
+});
+const immersiveModeSummary = computed<string>(() => {
+  if (!cockpitSceneActive.value) {
+    return "Standard browser camera preview with the production upload workflow.";
+  }
+  return "Immersive cockpit staging with a transport HUD and a virtual seatbelt overlay for demos.";
+});
+const cameraStateBadge = computed<string>(() => {
+  if (preparingCamera.value) {
+    return "Arming";
+  }
+  if (recording.value) {
+    return "Recording";
+  }
+  if (cameraReady.value) {
+    return "Ready";
+  }
+  return "Offline";
+});
+const attentionStateLabel = computed<string>(() => {
+  if (recording.value) {
+    return "Monitoring attentiveness";
+  }
+  if (cameraReady.value) {
+    return "Awaiting capture";
+  }
+  return "Standby";
+});
+const seatbeltBadgeClass = computed<string>(() => (
+  seatbeltMode.value === "on" ? "hud-chip-seatbelt-on" : "hud-chip-seatbelt-off"
+));
+const seatbeltText = computed<string>(() => (
+  seatbeltMode.value === "on" ? "Seatbelt engaged" : "Seatbelt missing"
+));
+const virtualSeatbeltClass = computed(() => ({
+  "virtual-seatbelt-on": seatbeltMode.value === "on",
+  "virtual-seatbelt-off": seatbeltMode.value === "off",
+}));
+const recordingHint = computed<string>(() => {
+  if (!cockpitSceneActive.value) {
+    return "The clip will stop automatically after the selected duration and upload itself.";
+  }
+  return "The cockpit scene, HUD, and seatbelt overlay stay visible during recording while the real clip is captured for backend analysis.";
 });
 
 async function toggleRecording(): Promise<void> {
@@ -283,7 +343,7 @@ onBeforeUnmount(() => {
         <div class="soft-card rounded-4 p-3">
           <div class="section-title mb-2">Best use</div>
           <div class="small text-secondary">
-            This is the strongest “show it live” path in the MVP: capture, upload, process, then jump straight
+            This is the strongest "show it live" path in the MVP: capture, upload, process, then jump straight
             into the finished session.
           </div>
         </div>
@@ -303,6 +363,10 @@ onBeforeUnmount(() => {
             <div class="small text-secondary">{{ liveStatusLabel }}</div>
           </div>
           <div class="d-flex flex-wrap gap-2">
+            <select v-model="sceneMode" class="form-select live-duration-select" :disabled="recording || loading">
+              <option value="bus_cockpit">Bus Cockpit Demo</option>
+              <option value="standard">Standard Camera</option>
+            </select>
             <select v-model="recordingDuration" class="form-select live-duration-select" :disabled="recording || loading">
               <option :value="8">8 seconds</option>
               <option :value="12">12 seconds</option>
@@ -318,10 +382,57 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="live-preview-shell rounded-4 overflow-hidden mb-3">
+        <div class="soft-card rounded-4 p-3 mb-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+              <div class="fw-semibold">Demo staging</div>
+              <div class="small text-secondary">{{ immersiveModeSummary }}</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button
+                class="btn btn-sm"
+                :class="seatbeltMode === 'on' ? 'btn-dark' : 'btn-outline-dark'"
+                type="button"
+                :disabled="!cockpitSceneActive"
+                @click="seatbeltMode = 'on'"
+              >
+                Seatbelt ON
+              </button>
+              <button
+                class="btn btn-sm"
+                :class="seatbeltMode === 'off' ? 'btn-dark' : 'btn-outline-dark'"
+                type="button"
+                :disabled="!cockpitSceneActive"
+                @click="seatbeltMode = 'off'"
+              >
+                Seatbelt OFF
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="live-preview-shell rounded-4 overflow-hidden mb-3" :class="livePreviewShellClass" :style="livePreviewShellStyle">
           <video ref="livePreview" class="live-preview-video" autoplay muted playsinline />
+          <div v-if="cockpitSceneActive" class="live-preview-cockpit-frame" aria-hidden="true">
+            <div class="cockpit-windshield-glow" />
+            <div class="cockpit-dashboard-halo" />
+          </div>
+          <div v-if="cockpitSceneActive" class="live-preview-seatbelt" :class="virtualSeatbeltClass" aria-hidden="true" />
           <div class="live-preview-overlay">
-            <span class="live-indicator" :class="{ active: recording }">{{ recording ? "REC" : "READY" }}</span>
+            <div class="live-overlay-grid">
+              <div class="cockpit-hud-card rounded-4">
+                <div class="section-title text-light-emphasis mb-2">Driver status</div>
+                <div class="d-flex flex-wrap gap-2">
+                  <span class="hud-chip">{{ cameraStateBadge }}</span>
+                  <span class="hud-chip" :class="seatbeltBadgeClass">{{ seatbeltText }}</span>
+                  <span class="hud-chip">{{ attentionStateLabel }}</span>
+                </div>
+              </div>
+              <div class="live-overlay-actions">
+                <span class="live-indicator" :class="{ active: recording }">{{ recording ? "REC" : "READY" }}</span>
+                <div v-if="cockpitSceneActive" class="cockpit-mode-badge">Bus cockpit scene</div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -336,7 +447,7 @@ onBeforeUnmount(() => {
                 <div class="progress-bar upload-progress-bar" role="progressbar" :style="recordingProgressStyle" />
               </div>
               <div class="small text-secondary mt-2">
-                The clip will stop automatically after {{ recordingDuration }} seconds and upload itself.
+                {{ recordingHint }}
               </div>
             </div>
           </div>
@@ -345,6 +456,10 @@ onBeforeUnmount(() => {
               <div class="fw-semibold mb-2">Capture state</div>
               <SourceBadge source-origin="web_live" />
               <div class="small text-secondary mt-2">{{ captureStateLabel }}</div>
+              <div v-if="cockpitSceneActive" class="small text-secondary mt-2">
+                The visual cockpit and seatbelt overlays are demo staging layers; the recorded clip still follows the
+                same backend analysis pipeline as before.
+              </div>
             </div>
           </div>
         </div>

@@ -291,12 +291,34 @@ a {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.live-preview-shell-cockpit {
+  background:
+    linear-gradient(180deg, rgba(5, 12, 17, 0.24), rgba(5, 12, 17, 0.56)),
+    var(--cockpit-demo-bg),
+    linear-gradient(135deg, rgba(16, 37, 45, 0.9), rgba(39, 63, 70, 0.82));
+  background-position: center;
+  background-size: cover;
+}
+
 .live-preview-video,
 .recorded-preview-video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   background: #09161b;
+}
+
+.live-preview-shell-cockpit .live-preview-video {
+  width: 52%;
+  height: 58%;
+  position: absolute;
+  top: 12%;
+  left: 24%;
+  z-index: 1;
+  border-radius: 1.6rem 1.6rem 1rem 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 28px 60px rgba(5, 12, 17, 0.46);
+  object-position: center 30%;
 }
 
 .recorded-preview-video {
@@ -306,11 +328,113 @@ a {
 .live-preview-overlay {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
+  z-index: 4;
   padding: 1rem;
   pointer-events: none;
+}
+
+.live-preview-cockpit-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.cockpit-windshield-glow {
+  position: absolute;
+  inset: 7% 17% 34%;
+  border-radius: 2.3rem;
+  background: linear-gradient(180deg, rgba(249, 253, 252, 0.18), rgba(249, 253, 252, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.cockpit-dashboard-halo {
+  position: absolute;
+  inset: auto 8% 6% 8%;
+  height: 22%;
+  border-radius: 2rem;
+  background: linear-gradient(180deg, rgba(212, 106, 46, 0.06), rgba(16, 37, 45, 0.2));
+}
+
+.live-preview-seatbelt {
+  position: absolute;
+  top: 17%;
+  left: 47%;
+  width: 2.3rem;
+  height: 53%;
+  z-index: 3;
+  border-radius: 999px;
+  transform: rotate(31deg);
+  transform-origin: top center;
+  pointer-events: none;
+  transition: background 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.virtual-seatbelt-on {
+  background: linear-gradient(180deg, rgba(20, 41, 48, 0.96), rgba(15, 25, 30, 0.98));
+  box-shadow: 0 0 0 2px rgba(215, 226, 229, 0.1), 0 8px 20px rgba(0, 0, 0, 0.3);
+  opacity: 0.95;
+}
+
+.virtual-seatbelt-off {
+  background: linear-gradient(180deg, rgba(212, 106, 46, 0.82), rgba(147, 49, 14, 0.94));
+  box-shadow: 0 0 0 2px rgba(255, 218, 201, 0.16), 0 10px 24px rgba(147, 49, 14, 0.28);
+  opacity: 0.72;
+}
+
+.live-overlay-grid {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+}
+
+.live-overlay-actions {
+  display: grid;
+  justify-items: end;
+  gap: 0.65rem;
+}
+
+.cockpit-hud-card {
+  min-width: 17rem;
+  max-width: 24rem;
+  padding: 0.9rem 1rem;
+  background: rgba(12, 22, 28, 0.64);
+  border: 1px solid rgba(225, 238, 238, 0.12);
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(10px);
+}
+
+.hud-chip,
+.cockpit-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f3f0ea;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.hud-chip-seatbelt-on {
+  background: rgba(43, 132, 96, 0.3);
+  color: #dff8ec;
+}
+
+.hud-chip-seatbelt-off {
+  background: rgba(212, 106, 46, 0.34);
+  color: #fff0e7;
+}
+
+.cockpit-mode-badge {
+  background: rgba(16, 37, 45, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .live-indicator {
@@ -466,6 +590,27 @@ a {
 
   .live-preview-shell {
     min-height: 280px;
+  }
+
+  .live-preview-shell-cockpit .live-preview-video {
+    width: 64%;
+    height: 50%;
+    top: 12%;
+    left: 18%;
+  }
+
+  .live-preview-seatbelt {
+    left: 52%;
+    width: 1.6rem;
+  }
+
+  .live-overlay-grid {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .live-overlay-actions {
+    justify-items: start;
   }
 
   .session-score-shell {
