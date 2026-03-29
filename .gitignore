@@ -5,3 +5,10 @@ apps/driveguard-web/dist/
 apps/driveguard-android/.gradle/
 apps/driveguard-android/build/
 apps/driveguard-android/app/build/
+backend_uploads/
+backend_artifacts/
+outputs/
+driveguard_ai.db
+__pycache__/
+*.pyc
+.vscode/PythonImportHelper-v2-Completion.json

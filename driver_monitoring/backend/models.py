@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -43,6 +43,13 @@ class AnalysisJob(Base):
     config_path: Mapped[str] = mapped_column(Text)
     queue_job_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    progress_percent: Mapped[float] = mapped_column(Float, default=0.0)
+    progress_phase: Mapped[str] = mapped_column(String(32), default="queued")
+    progress_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    processed_frames: Mapped[int] = mapped_column(Integer, default=0)
+    total_frames_estimate: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_remaining_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     total_sources: Mapped[int] = mapped_column(Integer, default=0)
     total_incidents: Mapped[int] = mapped_column(Integer, default=0)
     average_score: Mapped[float] = mapped_column(Float, default=0.0)

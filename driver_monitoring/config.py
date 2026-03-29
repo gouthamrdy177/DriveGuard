@@ -51,6 +51,7 @@ class BackendSettings:
     artifacts_directory: str
     api_title: str
     api_version: str
+    cors_origins: list[str]
 
 
 @dataclass
@@ -125,6 +126,7 @@ def load_app_config(config_path: str = "config.toml") -> AppConfig:
             artifacts_directory=str(backend_payload.get("artifacts_directory", "backend_artifacts")),
             api_title=str(backend_payload.get("api_title", "DriveGuard AI Backend")),
             api_version=str(backend_payload.get("api_version", "0.3.0")),
+            cors_origins=_read_cors_origins(backend_payload.get("cors_origins")),
         ),
     )
 
@@ -141,3 +143,16 @@ def _resolve_optional_existing_path(configured_path: Optional[str], fallback_pat
     if fallback_path and Path(fallback_path).exists():
         return fallback_path
     return None
+
+
+def _read_cors_origins(raw_value: object) -> list[str]:
+    default_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    if raw_value is None:
+        return default_origins
+    if isinstance(raw_value, list):
+        values = [str(item).strip() for item in raw_value if str(item).strip()]
+        return values or default_origins
+    return default_origins

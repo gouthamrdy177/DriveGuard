@@ -84,6 +84,13 @@ def resolve_job_source_paths(session: Session, job: AnalysisJob) -> list[str]:
 def reset_job_results(job: AnalysisJob) -> None:
     job.sessions.clear()
     job.artifacts.clear()
+    job.cancel_requested = False
+    job.progress_percent = 0.0
+    job.progress_phase = "queued"
+    job.progress_message = "Waiting to start analysis."
+    job.processed_frames = 0
+    job.total_frames_estimate = 0
+    job.estimated_remaining_seconds = None
     job.total_sources = 0
     job.total_incidents = 0
     job.average_score = 0.0

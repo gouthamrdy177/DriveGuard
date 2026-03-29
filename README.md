@@ -81,6 +81,7 @@ At a high level, the system supports this flow:
   - TypeScript only
   - Vite
   - Bootstrap
+  - dashboard MVP now connected to the backend
 - `apps/driveguard-android`
   - Kotlin
   - Jetpack Compose
@@ -256,6 +257,8 @@ flowchart TB
 - dedicated fleet / insurer dashboard
 - deployment hardening and edge-device support
 - production-grade object storage and migrations
+- browser camera live demo flow in the web client
+- Android video upload flow
 
 ## Current Limits
 
@@ -439,6 +442,23 @@ Run the local test suite with:
 python -m unittest discover -s tests -v
 ```
 
+### Web Dashboard
+
+Run the web HMI from:
+
+```bash
+cd apps/driveguard-web
+npm install
+npm run dev
+```
+
+Build it with:
+
+```bash
+cd apps/driveguard-web
+npm run build
+```
+
 ## Output Artifacts
 
 Each run generates a directory under `outputs/run_*` containing:
@@ -471,5 +491,6 @@ Each run generates a directory under `outputs/run_*` containing:
 - improve event calibration with real cabin footage
 - refine seatbelt and phone-driver association logic
 - add richer temporal driver behavior reasoning
-- build a dedicated fleet / insurer review interface
+- extend the web dashboard with browser camera live capture
+- build the Android uploader flow
 - add object storage, migrations, auth, and cloud deployment hardening

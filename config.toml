@@ -32,3 +32,4 @@ uploads_directory = "backend_uploads"
 artifacts_directory = "backend_artifacts"
 api_title = "DriveGuard AI Backend"
 api_version = "0.3.0"
+cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]

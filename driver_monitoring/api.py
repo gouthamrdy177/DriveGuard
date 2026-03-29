@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 from typing import Iterator, Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from driver_monitoring.backend.database import get_database_runtime, init_database, load_backend_config
-from driver_monitoring.backend.jobs import enqueue_analysis_job
+from driver_monitoring.backend.jobs import enqueue_analysis_job, request_job_cancel
 from driver_monitoring.backend.repositories import AnalysisJobRepository
 from driver_monitoring.backend.schemas import (
     AnalysisJobListDto,
@@ -44,6 +45,14 @@ app = FastAPI(
     version=app_config.backend.api_version,
     description="Persistent backend for DriveGuard AI with job-based video analysis and local dev endpoints.",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=app_config.backend.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -139,6 +148,25 @@ def get_analysis_job(job_id: str, session: Session = Depends(get_db)) -> Analysi
     if job is None:
         raise HTTPException(status_code=404, detail="Analysis job not found.")
     return AnalysisJobDto.model_validate(job)
+
+
+@app.post(
+    "/analysis-jobs/{job_id}/cancel",
+    response_model=AnalysisJobDto,
+    tags=["jobs"],
+    summary="Request cancellation of an analysis job",
+)
+def cancel_analysis_job(job_id: str, session: Session = Depends(get_db)) -> AnalysisJobDto:
+    job = AnalysisJobRepository(session).get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Analysis job not found.")
+
+    request_job_cancel(job_id, _config_path())
+    session.expire_all()
+    refreshed_job = AnalysisJobRepository(session).get(job_id)
+    if refreshed_job is None:
+        raise HTTPException(status_code=404, detail="Analysis job not found after cancellation request.")
+    return AnalysisJobDto.model_validate(refreshed_job)
 
 
 @app.get(

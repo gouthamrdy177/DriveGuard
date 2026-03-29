@@ -1,6 +1,6 @@
 # DriveGuard AI Web
 
-This folder contains the future web dashboard for the DriveGuard AI MVP.
+This folder contains the current web dashboard MVP for DriveGuard AI.
 
 ## Target stack
 
@@ -11,17 +11,24 @@ This folder contains the future web dashboard for the DriveGuard AI MVP.
 
 ## Intended MVP role
 
-This client is expected to support the visual validation steps of the project:
+This client now supports the first browser-based demonstration flow:
 
 1. upload a video from a desktop browser
 2. trigger an analysis job through the FastAPI backend
 3. show analysis jobs, sessions, incidents, and score results
-4. provide a browser-based live demo by recording a short webcam clip
-5. centralize results coming from both web and Android demos
+4. provide a clean review surface for persisted backend results
+
+The browser camera live demo is planned for the next step.
 
 ## Local run
 
 ```bash
 npm install
 npm run dev
+```
+
+## Production build
+
+```bash
+npm run build
 ```

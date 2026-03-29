@@ -132,7 +132,7 @@ class BackendApiTests(unittest.TestCase):
         fake_run_result = RunResult(session_reports=[fake_report], batch_report=fake_batch)
         fake_core_result = SimpleNamespace(run_result=fake_run_result)
 
-        with patch("driver_monitoring.backend.jobs.analyze_video", return_value=fake_core_result):
+        with patch("driver_monitoring.api.enqueue_analysis_job", return_value="inline:test-job"):
             response = self.client.post(
                 "/analysis-jobs",
                 json={
@@ -145,18 +145,33 @@ class BackendApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
-        self.assertEqual(payload["status"], "completed")
-        self.assertEqual(payload["total_incidents"], 1)
-        self.assertEqual(len(payload["sessions"]), 1)
-        self.assertEqual(payload["sessions"][0]["score"], 85)
-        self.assertTrue(payload["batch_report_export_path"].endswith("batch.json"))
-        self.assertIn("artifacts", payload)
+        self.assertEqual(payload["status"], "queued")
+        self.assertEqual(payload["queue_job_id"], "inline:test-job")
+        self.assertEqual(payload["progress_phase"], "queued")
+        self.assertEqual(payload["progress_percent"], 0.0)
+
+        with patch("driver_monitoring.backend.jobs.run_headless", return_value=fake_run_result):
+            from driver_monitoring.backend.jobs import process_analysis_job
+
+            process_analysis_job(payload["id"], str(self.config_path))
+
+        job_response = self.client.get(f"/analysis-jobs/{payload['id']}")
+        self.assertEqual(job_response.status_code, 200)
+        persisted_job = job_response.json()
+        self.assertEqual(persisted_job["status"], "completed")
+        self.assertEqual(persisted_job["total_incidents"], 1)
+        self.assertEqual(len(persisted_job["sessions"]), 1)
+        self.assertEqual(persisted_job["sessions"][0]["score"], 85)
+        self.assertEqual(persisted_job["progress_phase"], "completed")
+        self.assertEqual(persisted_job["progress_percent"], 100.0)
+        self.assertTrue(persisted_job["batch_report_export_path"].endswith("batch.json"))
+        self.assertIn("artifacts", persisted_job)
 
         jobs_response = self.client.get("/analysis-jobs?limit=20")
         self.assertEqual(jobs_response.status_code, 200)
         jobs_payload = jobs_response.json()
         self.assertEqual(jobs_payload["total"], 1)
-        self.assertEqual(jobs_payload["items"][0]["id"], payload["id"])
+        self.assertEqual(jobs_payload["items"][0]["id"], persisted_job["id"])
 
         sessions_response = self.client.get("/sessions")
         self.assertEqual(sessions_response.status_code, 200)
@@ -171,6 +186,32 @@ class BackendApiTests(unittest.TestCase):
         incidents_payload = incidents_response.json()
         self.assertEqual(incidents_payload["total"], 1)
         self.assertEqual(incidents_payload["items"][0]["event_type"], "PHONE_USE")
+
+    def test_cancel_endpoint_cancels_queued_job(self) -> None:
+        source_path = str(self.temp_path / "queued_clip.mp4")
+        Path(source_path).write_bytes(b"fake video")
+
+        with patch("driver_monitoring.api.enqueue_analysis_job", return_value="inline:test-job"):
+            response = self.client.post(
+                "/analysis-jobs",
+                json={
+                    "source_type": "video",
+                    "source_paths": [source_path],
+                    "uploaded_video_ids": [],
+                    "config_path": str(self.config_path),
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["status"], "queued")
+
+        cancel_response = self.client.post(f"/analysis-jobs/{payload['id']}/cancel")
+        self.assertEqual(cancel_response.status_code, 200, cancel_response.text)
+        cancel_payload = cancel_response.json()
+        self.assertEqual(cancel_payload["status"], "canceled")
+        self.assertEqual(cancel_payload["progress_phase"], "canceled")
+        self.assertTrue(cancel_payload["cancel_requested"])
 
 
 if __name__ == "__main__":

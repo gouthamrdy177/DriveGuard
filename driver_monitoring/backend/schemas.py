@@ -105,6 +105,13 @@ class AnalysisJobDto(BaseModel):
     config_path: str
     queue_job_id: Optional[str]
     error_message: Optional[str]
+    cancel_requested: bool
+    progress_percent: float
+    progress_phase: str
+    progress_message: Optional[str]
+    processed_frames: int
+    total_frames_estimate: int
+    estimated_remaining_seconds: Optional[float]
     total_sources: int
     total_incidents: int
     average_score: float
