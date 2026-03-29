@@ -14,6 +14,9 @@ const currentTitle = computed(() => {
   if (route.name === "new-analysis") {
     return "New Analysis";
   }
+  if (route.name === "live-demo") {
+    return "Live Demo";
+  }
   if (route.name === "jobs") {
     return "Jobs";
   }
@@ -43,6 +46,9 @@ function saveBackendUrl(): void {
         <RouterLink class="nav-tile" :class="{ active: route.name === 'home' }" to="/">Home</RouterLink>
         <RouterLink class="nav-tile" :class="{ active: route.name === 'new-analysis' }" to="/new-analysis">
           New Analysis
+        </RouterLink>
+        <RouterLink class="nav-tile" :class="{ active: route.name === 'live-demo' }" to="/live-demo">
+          Live Demo
         </RouterLink>
         <RouterLink class="nav-tile" :class="{ active: route.name === 'jobs' }" to="/jobs">Jobs</RouterLink>
       </nav>

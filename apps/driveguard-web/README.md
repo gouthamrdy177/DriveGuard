@@ -16,9 +16,9 @@ This client now supports the first browser-based demonstration flow:
 1. upload a video from a desktop browser
 2. trigger an analysis job through the FastAPI backend
 3. show analysis jobs, sessions, incidents, and score results
-4. provide a clean review surface for persisted backend results
-
-The browser camera live demo is planned for the next step.
+4. record a short clip directly from the PC camera through the browser
+5. upload the recorded clip automatically and process it through the same backend flow
+6. provide a clean review surface for persisted backend results
 
 ## Local run
 

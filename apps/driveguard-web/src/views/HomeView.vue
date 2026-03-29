@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { RouterLink } from "vue-router";
 
 import MetricCard from "../components/MetricCard.vue";
 import StatusBadge from "../components/StatusBadge.vue";
@@ -56,6 +57,9 @@ onMounted(() => {
           surface. This dashboard is now the main visual entry point for the project.
         </p>
         <button class="btn btn-dark btn-lg" type="button" @click="loadDashboard">Refresh Dashboard</button>
+        <RouterLink class="btn btn-outline-dark btn-lg ms-3" :to="{ name: 'live-demo' }">
+          Open Live Demo
+        </RouterLink>
       </div>
       <div class="col-lg-5">
         <div class="glass-panel rounded-4 p-4">

@@ -459,6 +459,14 @@ cd apps/driveguard-web
 npm run build
 ```
 
+The web dashboard now includes:
+
+- file upload analysis
+- browser camera `Live Demo` recording
+- automatic upload of short recorded clips
+- job progress, ETA, and cancellation
+- automatic redirect to the resulting session when the browser demo completes
+
 ## Output Artifacts
 
 Each run generates a directory under `outputs/run_*` containing:
@@ -491,6 +499,6 @@ Each run generates a directory under `outputs/run_*` containing:
 - improve event calibration with real cabin footage
 - refine seatbelt and phone-driver association logic
 - add richer temporal driver behavior reasoning
-- extend the web dashboard with browser camera live capture
+- refine the web live demo flow and extend it with richer result review
 - build the Android uploader flow
 - add object storage, migrations, auth, and cloud deployment hardening
