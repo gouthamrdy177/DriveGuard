@@ -21,6 +21,7 @@ private const val CAMERA_PREVIEW_TAG = "DriveGuardCameraPreview"
 @Composable
 fun CameraPreviewPane(
     modifier: Modifier = Modifier,
+    controller: DriveSessionCameraController,
     preferredLensFacing: Int = CameraSelector.LENS_FACING_FRONT,
     onCameraReady: (String) -> Unit,
     onCameraError: (String) -> Unit,
@@ -50,8 +51,9 @@ fun CameraPreviewPane(
                 val preview = Preview.Builder()
                     .build()
                     .also { it.surfaceProvider = previewView.surfaceProvider }
+                val videoCapture = controller.buildVideoCapture()
 
-                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
+                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
                 boundProviderState.value = cameraProvider
                 currentOnCameraReady.value(cameraLabelFor(selector))
             } catch (exception: Exception) {
@@ -67,6 +69,7 @@ fun CameraPreviewPane(
         onDispose {
             boundProviderState.value?.unbindAll()
             boundProviderState.value = null
+            controller.release()
         }
     }
 
