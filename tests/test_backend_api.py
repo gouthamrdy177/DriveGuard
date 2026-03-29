@@ -90,6 +90,17 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Swagger UI", response.text)
 
+    def test_video_upload_persists_source_origin(self) -> None:
+        response = self.client.post(
+            "/videos",
+            files={"file": ("demo.webm", b"fake live video", "video/webm")},
+            data={"source_origin": "web_live"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["source_origin"], "web_live")
+
     def test_job_creation_persists_completed_job_and_session(self) -> None:
         source_path = str(self.temp_path / "clip.mp4")
         Path(source_path).write_bytes(b"fake video")
@@ -137,6 +148,7 @@ class BackendApiTests(unittest.TestCase):
                 "/analysis-jobs",
                 json={
                     "source_type": "video",
+                    "source_origin": "web_upload",
                     "source_paths": [source_path],
                     "uploaded_video_ids": [],
                     "config_path": str(self.config_path),
@@ -146,6 +158,7 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
         self.assertEqual(payload["status"], "queued")
+        self.assertEqual(payload["source_origin"], "web_upload")
         self.assertEqual(payload["queue_job_id"], "inline:test-job")
         self.assertEqual(payload["progress_phase"], "queued")
         self.assertEqual(payload["progress_percent"], 0.0)
@@ -159,9 +172,11 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(job_response.status_code, 200)
         persisted_job = job_response.json()
         self.assertEqual(persisted_job["status"], "completed")
+        self.assertEqual(persisted_job["source_origin"], "web_upload")
         self.assertEqual(persisted_job["total_incidents"], 1)
         self.assertEqual(len(persisted_job["sessions"]), 1)
         self.assertEqual(persisted_job["sessions"][0]["score"], 85)
+        self.assertEqual(persisted_job["sessions"][0]["source_origin"], "web_upload")
         self.assertEqual(persisted_job["progress_phase"], "completed")
         self.assertEqual(persisted_job["progress_percent"], 100.0)
         self.assertTrue(persisted_job["batch_report_export_path"].endswith("batch.json"))
@@ -196,6 +211,7 @@ class BackendApiTests(unittest.TestCase):
                 "/analysis-jobs",
                 json={
                     "source_type": "video",
+                    "source_origin": "web_upload",
                     "source_paths": [source_path],
                     "uploaded_video_ids": [],
                     "config_path": str(self.config_path),

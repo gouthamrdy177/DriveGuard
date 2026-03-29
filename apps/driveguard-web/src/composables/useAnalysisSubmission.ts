@@ -5,6 +5,7 @@ import type { AnalysisJobDto, UploadedVideoDto } from "../types/backend";
 
 interface UseAnalysisSubmissionOptions {
   configPath?: string;
+  sourceOrigin?: "web_upload" | "web_live" | "android_upload";
   onCompletedSession?: (sessionId: string) => void;
 }
 
@@ -50,6 +51,7 @@ export function useAnalysisSubmission(options?: UseAnalysisSubmissionOptions) {
     return [frameDetails, etaDetails].filter((value): value is string => Boolean(value)).join(" • ")
       || "Waiting for analysis progress.";
   });
+  const completedSessionId = computed<string | null>(() => createdJob.value?.sessions[0]?.id ?? null);
 
   function resetState(idleUploadLabel = "Waiting for input."): void {
     uploadedVideo.value = null;
@@ -77,6 +79,7 @@ export function useAnalysisSubmission(options?: UseAnalysisSubmissionOptions) {
 
     try {
       const uploaded = await uploadVideo(file, {
+        sourceOrigin: options?.sourceOrigin ?? "web_upload",
         onProgress(percent: number): void {
           uploadProgress.value = percent;
           uploadStageLabel.value =
@@ -89,12 +92,13 @@ export function useAnalysisSubmission(options?: UseAnalysisSubmissionOptions) {
 
       const job = await createAnalysisJob({
         source_type: "video",
+        source_origin: options?.sourceOrigin ?? "web_upload",
         source_paths: [],
         uploaded_video_ids: [uploaded.id],
         config_path: options?.configPath ?? "config.toml",
       });
-      createdJob.value = job;
-      syncJobProgress(job);
+    createdJob.value = job;
+    syncJobProgress(job);
 
       if (isTerminalStatus(job.status)) {
         progressMode.value = resolveTerminalMode(job.status);
@@ -196,6 +200,7 @@ export function useAnalysisSubmission(options?: UseAnalysisSubmissionOptions) {
     isJobTerminal,
     canCancelJob,
     processingDetails,
+    completedSessionId,
     resetState,
     submitFile,
     cancelCurrentJob,

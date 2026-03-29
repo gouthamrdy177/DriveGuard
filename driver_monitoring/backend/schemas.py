@@ -18,6 +18,7 @@ class UploadedVideoDto(BaseModel):
     id: str
     original_filename: str
     stored_path: str
+    source_origin: str
     content_type: Optional[str]
     size_bytes: int
     created_at: datetime
@@ -27,6 +28,7 @@ class CreateAnalysisJobRequestDto(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_type: Literal["video", "batch"] = "video"
+    source_origin: Literal["web_upload", "web_live", "android_upload"] = "web_upload"
     source_paths: list[str] = Field(default_factory=list)
     uploaded_video_ids: list[str] = Field(default_factory=list)
     config_path: str = "config.toml"
@@ -81,6 +83,7 @@ class AnalysisSessionDto(BaseModel):
     job_id: str
     source_name: str
     source_path: Optional[str]
+    source_origin: str
     frame_count: int
     duration_seconds: float
     score: int
@@ -100,6 +103,7 @@ class AnalysisJobDto(BaseModel):
     id: str
     status: str
     source_type: str
+    source_origin: str
     source_paths: list[str]
     uploaded_video_ids: list[str]
     config_path: str

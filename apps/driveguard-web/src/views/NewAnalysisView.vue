@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 
+import FlowTimeline from "../components/FlowTimeline.vue";
+import SourceBadge from "../components/SourceBadge.vue";
 import { useAnalysisSubmission } from "../composables/useAnalysisSubmission";
+import { buildJobTimeline } from "../utils/analysisPresentation";
 
 const router = useRouter();
-
 const selectedFile = ref<File | null>(null);
 
 const {
@@ -24,12 +26,21 @@ const {
   isJobTerminal,
   canCancelJob,
   processingDetails,
+  completedSessionId,
   resetState,
   submitFile,
   cancelCurrentJob,
-} = useAnalysisSubmission();
+} = useAnalysisSubmission({
+  sourceOrigin: "web_upload",
+});
 
 const fileLabel = computed(() => selectedFile.value?.name ?? "No file selected");
+const selectedFileSizeLabel = computed(() => {
+  if (!selectedFile.value) {
+    return "Select a cabin video to begin.";
+  }
+  return `${(selectedFile.value.size / (1024 * 1024)).toFixed(1)} MB`;
+});
 
 watch(
   () => selectedFile.value,
@@ -58,11 +69,10 @@ async function submitAnalysis(): Promise<void> {
 }
 
 function openFirstSession(): void {
-  const sessionId = createdJob.value?.sessions[0]?.id;
-  if (!sessionId) {
+  if (!completedSessionId.value) {
     return;
   }
-  void router.push({ name: "session-detail", params: { sessionId } });
+  void router.push({ name: "session-detail", params: { sessionId: completedSessionId.value } });
 }
 </script>
 
@@ -70,12 +80,20 @@ function openFirstSession(): void {
   <section class="hero-panel rounded-4 p-4 p-lg-5 mb-4">
     <div class="row g-4 align-items-center">
       <div class="col-lg-8">
-        <span class="stage-badge mb-3">New Analysis</span>
+        <span class="stage-badge mb-3">Desktop Upload</span>
         <h1 class="display-6 fw-bold mb-3">Create a backend analysis job</h1>
         <p class="lead mb-0">
-          Upload a cabin video from your machine, persist it through the backend, and track every step of the
-          pipeline from transfer to final scoring.
+          Upload a vehicle cabin clip from your machine, then track transfer, queueing, processing, and
+          the final session review from one guided flow.
         </p>
+      </div>
+      <div class="col-lg-4">
+        <div class="soft-card rounded-4 p-3">
+          <div class="section-title mb-2">Why use this path</div>
+          <div class="small text-secondary">
+            Best for a controlled MVP demo when you already have a convincing prerecorded scenario.
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -86,9 +104,25 @@ function openFirstSession(): void {
     <div class="col-lg-7">
       <div class="glass-panel rounded-4 p-4 h-100">
         <div class="section-title mb-3">Upload workflow</div>
-        <label class="form-label fw-semibold" for="analysis-file">Video file</label>
-        <input id="analysis-file" class="form-control mb-3" type="file" accept="video/*" @change="onFileChange" />
-        <div class="small text-secondary mb-4">{{ fileLabel }}</div>
+        <div class="soft-card rounded-4 p-3 mb-4">
+          <label class="form-label fw-semibold" for="analysis-file">Video file</label>
+          <input id="analysis-file" class="form-control mb-3" type="file" accept="video/*" @change="onFileChange" />
+          <div class="d-flex justify-content-between align-items-center gap-3 flex-wrap">
+            <div>
+              <div class="fw-semibold">{{ fileLabel }}</div>
+              <div class="small text-secondary">{{ selectedFileSizeLabel }}</div>
+            </div>
+            <SourceBadge source-origin="web_upload" />
+          </div>
+        </div>
+
+        <div class="soft-card rounded-4 p-3 mb-4">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="fw-semibold">Pipeline timeline</div>
+            <div class="small text-secondary text-capitalize">{{ progressMode }}</div>
+          </div>
+          <FlowTimeline :steps="buildJobTimeline(createdJob)" />
+        </div>
 
         <div class="progress-stack mb-4">
           <div class="soft-card rounded-4 p-3">
@@ -127,22 +161,29 @@ function openFirstSession(): void {
           >
             {{ canceling ? "Stopping..." : "Stop processing" }}
           </button>
+          <RouterLink class="btn btn-outline-dark btn-lg" :to="{ name: 'live-demo' }">Switch to live demo</RouterLink>
         </div>
       </div>
     </div>
 
     <div class="col-lg-5">
       <div class="glass-panel rounded-4 p-4 h-100">
-        <div class="section-title mb-3">Result</div>
+        <div class="section-title mb-3">Result surface</div>
 
-        <div v-if="!uploadedVideo && !createdJob && progressMode === 'idle'" class="text-secondary">
-          No upload has been sent yet.
+        <div v-if="!uploadedVideo && !createdJob && progressMode === 'idle'" class="empty-panel rounded-4 p-4">
+          <div class="fw-semibold mb-2">No upload sent yet</div>
+          <div class="small text-secondary">Choose a video file to activate the desktop upload path.</div>
         </div>
 
         <div v-if="uploadedVideo" class="soft-card rounded-4 p-3 mb-3">
-          <div class="fw-semibold">Uploaded video</div>
-          <div class="small text-secondary mt-1">{{ uploadedVideo.original_filename }}</div>
-          <div class="small text-secondary">{{ uploadedVideo.stored_path }}</div>
+          <div class="d-flex justify-content-between align-items-start gap-3">
+            <div>
+              <div class="fw-semibold">Uploaded video</div>
+              <div class="small text-secondary mt-1">{{ uploadedVideo.original_filename }}</div>
+            </div>
+            <SourceBadge :source-origin="uploadedVideo.source_origin" />
+          </div>
+          <div class="small text-secondary mt-2 text-break">{{ uploadedVideo.stored_path }}</div>
         </div>
 
         <div v-if="createdJob" class="soft-card rounded-4 p-3">
@@ -163,6 +204,7 @@ function openFirstSession(): void {
               {{ createdJob.status }}
             </span>
           </div>
+
           <div class="small text-secondary mt-3">
             {{ createdJob.total_incidents }} incidents • {{ createdJob.total_sources }} source(s)
           </div>
@@ -170,12 +212,13 @@ function openFirstSession(): void {
             {{ createdJob.progress_phase }} • {{ createdJob.progress_percent.toFixed(1) }}%
           </div>
           <div class="small text-secondary mt-2">{{ processingDetails }}</div>
+
           <div class="d-flex flex-wrap gap-2 mt-3">
             <RouterLink class="btn btn-outline-dark btn-sm" :to="{ name: 'jobs' }">View jobs</RouterLink>
             <button
               class="btn btn-dark btn-sm"
               type="button"
-              :disabled="!createdJob.sessions.length || !isJobTerminal"
+              :disabled="!completedSessionId || !isJobTerminal"
               @click="openFirstSession"
             >
               Open session

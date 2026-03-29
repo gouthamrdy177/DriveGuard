@@ -46,6 +46,7 @@ def init_database(config_path: str = "config.toml") -> None:
     runtime = get_database_runtime(config_path)
     Base.metadata.create_all(runtime.engine)
     _ensure_analysis_job_progress_columns(runtime.engine)
+    _ensure_source_origin_columns(runtime.engine)
 
 
 def _ensure_analysis_job_progress_columns(engine: Engine) -> None:
@@ -76,6 +77,31 @@ def _ensure_analysis_job_progress_columns(engine: Engine) -> None:
     with engine.begin() as connection:
         for column_name, column_definition in missing_columns:
             connection.execute(text(f"ALTER TABLE analysis_jobs ADD COLUMN {column_name} {column_definition}"))
+
+
+def _ensure_source_origin_columns(engine: Engine) -> None:
+    inspector = inspect(engine)
+    target_tables = ("uploaded_videos", "analysis_jobs", "analysis_sessions")
+    table_columns = {
+        table_name: {column["name"] for column in inspector.get_columns(table_name)}
+        for table_name in target_tables
+        if table_name in inspector.get_table_names()
+    }
+
+    missing_columns: list[tuple[str, str, str]] = []
+    if "uploaded_videos" in table_columns and "source_origin" not in table_columns["uploaded_videos"]:
+        missing_columns.append(("uploaded_videos", "source_origin", "VARCHAR(32) NOT NULL DEFAULT 'web_upload'"))
+    if "analysis_jobs" in table_columns and "source_origin" not in table_columns["analysis_jobs"]:
+        missing_columns.append(("analysis_jobs", "source_origin", "VARCHAR(32) NOT NULL DEFAULT 'web_upload'"))
+    if "analysis_sessions" in table_columns and "source_origin" not in table_columns["analysis_sessions"]:
+        missing_columns.append(("analysis_sessions", "source_origin", "VARCHAR(32) NOT NULL DEFAULT 'web_upload'"))
+
+    if not missing_columns:
+        return
+
+    with engine.begin() as connection:
+        for table_name, column_name, column_definition in missing_columns:
+            connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_definition}"))
 
 
 @contextmanager

@@ -466,6 +466,8 @@ The web dashboard now includes:
 - automatic upload of short recorded clips
 - job progress, ETA, and cancellation
 - automatic redirect to the resulting session when the browser demo completes
+- provenance-aware results for `web_upload`, `web_live`, and future `android_upload`
+- a more polished `Home`, `Jobs`, and `Session Detail` flow for live demonstration
 
 ## Output Artifacts
 

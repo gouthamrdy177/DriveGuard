@@ -38,7 +38,7 @@ function saveBackendUrl(): void {
         <div class="small text-uppercase fw-bold text-secondary mb-2">DriveGuard AI</div>
         <h1 class="h3 fw-bold mb-3">Operations HMI</h1>
         <p class="text-secondary mb-4">
-          Browser control surface for analysis upload, job review, and session-level risk inspection.
+          One polished demo surface for browser uploads, live camera capture, and backend session review.
         </p>
       </div>
 
@@ -52,6 +52,15 @@ function saveBackendUrl(): void {
         </RouterLink>
         <RouterLink class="nav-tile" :class="{ active: route.name === 'jobs' }" to="/jobs">Jobs</RouterLink>
       </nav>
+
+      <div class="glass-panel rounded-4 p-3">
+        <div class="section-title mb-2">Demo flow</div>
+        <div class="demo-step-list">
+          <div class="demo-step-item">1. Capture or upload a video</div>
+          <div class="demo-step-item">2. Watch backend progress and ETA</div>
+          <div class="demo-step-item">3. Open the final session review</div>
+        </div>
+      </div>
 
       <div class="glass-panel rounded-4 p-3 mt-auto">
         <div class="section-title mb-2">Backend URL</div>
@@ -69,6 +78,7 @@ function saveBackendUrl(): void {
             <div class="h4 fw-bold mb-0">{{ currentTitle }}</div>
           </div>
           <div class="d-flex flex-wrap align-items-center gap-2">
+            <RouterLink class="btn btn-dark btn-sm" :to="{ name: 'live-demo' }">Run Demo</RouterLink>
             <a class="btn btn-outline-dark btn-sm" :href="`${backendBaseUrl}/docs`" target="_blank" rel="noreferrer">
               Swagger
             </a>

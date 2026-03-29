@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import Iterator, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
@@ -85,8 +85,12 @@ def health() -> HealthDto:
     tags=["uploads"],
     summary="Upload a video file for later analysis",
 )
-def upload_video(file: UploadFile = File(...), session: Session = Depends(get_db)) -> UploadedVideoDto:
-    stored_video = store_uploaded_video(session, file, _config_path())
+def upload_video(
+    file: UploadFile = File(...),
+    source_origin: str = Form(default="web_upload"),
+    session: Session = Depends(get_db),
+) -> UploadedVideoDto:
+    stored_video = store_uploaded_video(session, file, _config_path(), source_origin=source_origin)
     return UploadedVideoDto.model_validate(stored_video)
 
 

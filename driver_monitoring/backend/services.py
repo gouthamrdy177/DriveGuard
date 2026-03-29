@@ -22,7 +22,12 @@ def normalize_backend_path(path: str) -> str:
     return str(Path(path).expanduser().resolve())
 
 
-def store_uploaded_video(session: Session, upload: UploadFile, config_path: str = "config.toml") -> UploadedVideo:
+def store_uploaded_video(
+    session: Session,
+    upload: UploadFile,
+    config_path: str = "config.toml",
+    source_origin: str = "web_upload",
+) -> UploadedVideo:
     app_config = load_app_config(config_path)
     uploads_directory = Path(normalize_backend_path(app_config.backend.uploads_directory))
     uploads_directory.mkdir(parents=True, exist_ok=True)
@@ -42,6 +47,7 @@ def store_uploaded_video(session: Session, upload: UploadFile, config_path: str 
     video = UploadedVideo(
         original_filename=safe_name,
         stored_path=normalize_backend_path(str(stored_path)),
+        source_origin=source_origin,
         content_type=upload.content_type,
         size_bytes=size_bytes,
     )
@@ -54,6 +60,7 @@ def create_analysis_job(session: Session, payload: CreateAnalysisJobRequestDto) 
     job = AnalysisJob(
         status="queued",
         source_type=payload.source_type,
+        source_origin=payload.source_origin,
         source_paths=normalized_source_paths,
         uploaded_video_ids=list(payload.uploaded_video_ids),
         config_path=payload.config_path,
@@ -139,6 +146,7 @@ def persist_session_report(
         job_id=job.id,
         source_name=report.source_name,
         source_path=source_path,
+        source_origin=job.source_origin,
         frame_count=report.frame_count,
         duration_seconds=report.duration_seconds,
         score=report.score_result.score,

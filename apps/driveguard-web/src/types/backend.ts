@@ -8,6 +8,7 @@ export interface UploadedVideoDto {
   id: string;
   original_filename: string;
   stored_path: string;
+  source_origin: string;
   content_type: string | null;
   size_bytes: number;
   created_at: string;
@@ -40,6 +41,7 @@ export interface AnalysisSessionDto {
   job_id: string;
   source_name: string;
   source_path: string | null;
+  source_origin: string;
   frame_count: number;
   duration_seconds: number;
   score: number;
@@ -57,6 +59,7 @@ export interface AnalysisJobDto {
   id: string;
   status: string;
   source_type: string;
+  source_origin: string;
   source_paths: string[];
   uploaded_video_ids: string[];
   config_path: string;
@@ -101,6 +104,7 @@ export interface IncidentListDto {
 
 export interface CreateAnalysisJobRequestDto {
   source_type: "video" | "batch";
+  source_origin: "web_upload" | "web_live" | "android_upload";
   source_paths: string[];
   uploaded_video_ids: string[];
   config_path: string;

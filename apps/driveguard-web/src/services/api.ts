@@ -12,6 +12,7 @@ import type {
 
 interface UploadVideoOptions {
   onProgress?: (percent: number) => void;
+  sourceOrigin?: "web_upload" | "web_live" | "android_upload";
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -74,6 +75,7 @@ export async function fetchSessionIncidents(sessionId: string): Promise<Incident
 export async function uploadVideo(file: File, options?: UploadVideoOptions): Promise<UploadedVideoDto> {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_origin", options?.sourceOrigin ?? "web_upload");
 
   return new Promise<UploadedVideoDto>((resolve, reject) => {
     const xhr = new XMLHttpRequest();

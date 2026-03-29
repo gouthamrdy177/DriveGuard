@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
-import { useRouter } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 
+import FlowTimeline from "../components/FlowTimeline.vue";
+import SourceBadge from "../components/SourceBadge.vue";
 import { useAnalysisSubmission } from "../composables/useAnalysisSubmission";
+import { buildJobTimeline } from "../utils/analysisPresentation";
 
 const router = useRouter();
 
@@ -37,9 +40,11 @@ const {
   processingProgressStyle,
   canCancelJob,
   processingDetails,
+  completedSessionId,
   submitFile,
   cancelCurrentJob,
 } = useAnalysisSubmission({
+  sourceOrigin: "web_live",
   onCompletedSession(sessionId) {
     void router.push({ name: "session-detail", params: { sessionId } });
   },
@@ -70,6 +75,18 @@ const liveStatusLabel = computed<string>(() => {
     return "Camera armed and ready.";
   }
   return "Camera not armed yet.";
+});
+const captureStateLabel = computed<string>(() => {
+  if (preparingCamera.value) {
+    return "Preparing camera access…";
+  }
+  if (recording.value) {
+    return "Live browser recording in progress.";
+  }
+  if (recordedPreviewUrl.value) {
+    return "Latest browser capture is ready and already submitted.";
+  }
+  return "No clip captured yet.";
 });
 
 async function toggleRecording(): Promise<void> {
@@ -107,6 +124,7 @@ async function startRecording(): Promise<void> {
       const recordedBlob = new Blob(recordedChunks, { type: mimeType || "video/webm" });
       recordedChunks = [];
       if (recordedBlob.size === 0) {
+        browserError.value = "The recording finished but produced an empty clip.";
         return;
       }
       recordedPreviewUrl.value = URL.createObjectURL(recordedBlob);
@@ -156,6 +174,7 @@ async function ensureCameraReady(): Promise<void> {
   }
 
   preparingCamera.value = true;
+  browserError.value = "";
   try {
     mediaStream = await navigator.mediaDevices.getUserMedia({
       video: {
@@ -234,6 +253,13 @@ function resolveMimeType(): string {
   return "";
 }
 
+function openCompletedSession(): void {
+  if (!completedSessionId.value) {
+    return;
+  }
+  void router.push({ name: "session-detail", params: { sessionId: completedSessionId.value } });
+}
+
 onBeforeUnmount(() => {
   stopRecording();
   clearRecordingTimers();
@@ -252,6 +278,15 @@ onBeforeUnmount(() => {
           Record a short clip directly from your PC camera, upload it automatically, and let the standard
           backend workflow produce a scored session you can inspect immediately.
         </p>
+      </div>
+      <div class="col-lg-4">
+        <div class="soft-card rounded-4 p-3">
+          <div class="section-title mb-2">Best use</div>
+          <div class="small text-secondary">
+            This is the strongest “show it live” path in the MVP: capture, upload, process, then jump straight
+            into the finished session.
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -290,16 +325,27 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="soft-card rounded-4 p-3">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <div class="fw-semibold">Recording progress</div>
-            <div class="small text-secondary">{{ recording ? `${elapsedSeconds.toFixed(1)}s` : "idle" }}</div>
+        <div class="row g-3">
+          <div class="col-md-7">
+            <div class="soft-card rounded-4 p-3 h-100">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="fw-semibold">Recording progress</div>
+                <div class="small text-secondary">{{ recording ? `${elapsedSeconds.toFixed(1)}s` : "idle" }}</div>
+              </div>
+              <div class="progress progress-shell">
+                <div class="progress-bar upload-progress-bar" role="progressbar" :style="recordingProgressStyle" />
+              </div>
+              <div class="small text-secondary mt-2">
+                The clip will stop automatically after {{ recordingDuration }} seconds and upload itself.
+              </div>
+            </div>
           </div>
-          <div class="progress progress-shell">
-            <div class="progress-bar upload-progress-bar" role="progressbar" :style="recordingProgressStyle" />
-          </div>
-          <div class="small text-secondary mt-2">
-            The clip will stop automatically after {{ recordingDuration }} seconds and upload itself.
+          <div class="col-md-5">
+            <div class="soft-card rounded-4 p-3 h-100">
+              <div class="fw-semibold mb-2">Capture state</div>
+              <SourceBadge source-origin="web_live" />
+              <div class="small text-secondary mt-2">{{ captureStateLabel }}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -314,8 +360,9 @@ onBeforeUnmount(() => {
             Latest browser capture is ready and has been submitted to the backend workflow automatically.
           </div>
         </div>
-        <div v-else class="text-secondary">
-          No clip has been captured yet. Enable the camera and record a short live demo.
+        <div v-else class="empty-panel rounded-4 p-4">
+          <div class="fw-semibold mb-2">No clip captured yet</div>
+          <div class="small text-secondary">Enable the camera and record a short live demo.</div>
         </div>
       </div>
     </div>
@@ -325,6 +372,14 @@ onBeforeUnmount(() => {
     <div class="col-lg-7">
       <div class="glass-panel rounded-4 p-4 h-100">
         <div class="section-title mb-3">Analysis progress</div>
+
+        <div class="soft-card rounded-4 p-3 mb-4">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="fw-semibold">Pipeline timeline</div>
+            <div class="small text-secondary text-capitalize">{{ progressMode }}</div>
+          </div>
+          <FlowTimeline :steps="buildJobTimeline(createdJob)" />
+        </div>
 
         <div class="progress-stack">
           <div class="soft-card rounded-4 p-3">
@@ -360,7 +415,7 @@ onBeforeUnmount(() => {
           >
             {{ canceling ? "Stopping..." : "Stop processing" }}
           </button>
-          <RouterLink class="btn btn-outline-dark btn-lg" :to="{ name: 'jobs' }">Open Jobs Queue</RouterLink>
+          <RouterLink class="btn btn-outline-dark btn-lg" :to="{ name: 'jobs' }">Open jobs queue</RouterLink>
         </div>
       </div>
     </div>
@@ -370,9 +425,14 @@ onBeforeUnmount(() => {
         <div class="section-title mb-3">Backend result</div>
 
         <div v-if="uploadedVideo" class="soft-card rounded-4 p-3 mb-3">
-          <div class="fw-semibold">Uploaded clip</div>
-          <div class="small text-secondary mt-1">{{ uploadedVideo.original_filename }}</div>
-          <div class="small text-secondary">{{ uploadedVideo.stored_path }}</div>
+          <div class="d-flex justify-content-between align-items-start gap-3">
+            <div>
+              <div class="fw-semibold">Uploaded clip</div>
+              <div class="small text-secondary mt-1">{{ uploadedVideo.original_filename }}</div>
+            </div>
+            <SourceBadge :source-origin="uploadedVideo.source_origin" />
+          </div>
+          <div class="small text-secondary mt-2 text-break">{{ uploadedVideo.stored_path }}</div>
         </div>
 
         <div v-if="createdJob" class="soft-card rounded-4 p-3">
@@ -400,10 +460,17 @@ onBeforeUnmount(() => {
             {{ createdJob.progress_phase }} • {{ createdJob.progress_percent.toFixed(1) }}%
           </div>
           <div class="small text-secondary mt-2">{{ processingDetails }}</div>
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <RouterLink class="btn btn-outline-dark btn-sm" :to="{ name: 'jobs' }">View jobs</RouterLink>
+            <button class="btn btn-dark btn-sm" type="button" :disabled="!completedSessionId" @click="openCompletedSession">
+              Open session
+            </button>
+          </div>
         </div>
 
-        <div v-if="!uploadedVideo && !createdJob && progressMode === 'idle'" class="text-secondary">
-          The live demo will create a normal backend job after a short browser recording.
+        <div v-if="!uploadedVideo && !createdJob && progressMode === 'idle'" class="empty-panel rounded-4 p-4">
+          <div class="fw-semibold mb-2">Waiting for browser capture</div>
+          <div class="small text-secondary">The live demo will create a normal backend job after a short recording.</div>
         </div>
       </div>
     </div>
