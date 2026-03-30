@@ -17,6 +17,29 @@ Its goal is to demonstrate the full chain:
 - review results in a browser dashboard
 - push Android edge events into the same backend and review flow
 
+## Product Preview
+
+The repository already includes two presentable product surfaces: a web operations dashboard and an Android edge app.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="media/web-product-overview.jpg" alt="Web dashboard overview" />
+      <br />
+      <strong>Web dashboard</strong>
+      <br />
+      Upload, live demo, jobs queue, and review screens.
+    </td>
+    <td align="center" width="50%">
+      <img src="media/android-product-overview.jpg" alt="Android app overview" />
+      <br />
+      <strong>Android edge app</strong>
+      <br />
+      On-device monitoring, local alerts, useful clips, and background sync.
+    </td>
+  </tr>
+</table>
+
 ## What The Project Actually Does
 
 Today the repository can:
