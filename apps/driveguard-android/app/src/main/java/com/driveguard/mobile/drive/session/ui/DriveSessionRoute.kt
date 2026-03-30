@@ -58,6 +58,7 @@ import com.driveguard.mobile.data.local.LocalDriveSessionEntity
 import com.driveguard.mobile.data.local.LocalRiskEventEntity
 import com.driveguard.mobile.data.remote.AnalysisJobPayload
 import com.driveguard.mobile.data.remote.DriveGuardBackendClient
+import com.driveguard.mobile.data.remote.syncEdgeContextForClip
 import com.driveguard.mobile.inference.face.FaceLandmarkerAnalyzer
 import com.driveguard.mobile.inference.face.FaceSignalSnapshot
 import com.driveguard.mobile.inference.objects.RiskObjectSnapshot
@@ -73,6 +74,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 @Composable
 fun DriveSessionRoute() {
@@ -159,6 +161,8 @@ fun DriveSessionRoute() {
                                 detail = event.detail,
                                 severity = event.severityLabel,
                                 priorityScore = event.priorityScore,
+                                localConfidencePercent = event.localConfidencePercent,
+                                edgeSignalsJson = JSONObject(event.edgeSignals).toString(),
                                 triggeredAtEpochMs = event.triggeredAtEpochMs,
                             )
                         }
@@ -194,7 +198,7 @@ fun DriveSessionRoute() {
                                             backendUrl = backendUrl,
                                             clipFile = file,
                                             sizeBytes = sizeBytes,
-                                            sourceOrigin = "android_event_buffer",
+                                            sourceOrigin = "android_upload",
                                             triggerEventId = captureWindow.triggerEventId,
                                             triggerEventType = captureWindow.triggerEventType,
                                             priorityScore = captureWindow.priorityScore,
@@ -295,7 +299,7 @@ fun DriveSessionRoute() {
                             backendUrl = backendUrl,
                             clipFile = file,
                             sizeBytes = sizeBytes,
-                            sourceOrigin = "android_event_buffer",
+                            sourceOrigin = "android_upload",
                             triggerEventId = captureWindow.triggerEventId,
                             triggerEventType = captureWindow.triggerEventType,
                             priorityScore = captureWindow.priorityScore,
@@ -645,6 +649,15 @@ fun DriveSessionRoute() {
                                                 clipId = clipId,
                                                 uploadedVideoId = uploadedVideo.id,
                                             )
+                                            localCaptureRepository.getClipById(clipId)?.let { clipRecord ->
+                                                syncEdgeContextForClip(
+                                                    appContext = context.applicationContext,
+                                                    backendClient = backendClient,
+                                                    localCaptureRepository = localCaptureRepository,
+                                                    clip = clipRecord,
+                                                    uploadedVideoId = uploadedVideo.id,
+                                                )
+                                            }
                                         }
 
                                         val job = backendClient.createAnalysisJob(
@@ -658,6 +671,16 @@ fun DriveSessionRoute() {
                                                 backendJobId = job.id,
                                                 backendMessage = "Backend job created and queued for analysis.",
                                             )
+                                            localCaptureRepository.getClipById(clipId)?.let { clipRecord ->
+                                                syncEdgeContextForClip(
+                                                    appContext = context.applicationContext,
+                                                    backendClient = backendClient,
+                                                    localCaptureRepository = localCaptureRepository,
+                                                    clip = clipRecord,
+                                                    uploadedVideoId = uploadedVideo.id,
+                                                    analysisJobId = job.id,
+                                                )
+                                            }
                                         }
                                         applyJobSnapshot(
                                             snapshot = job,

@@ -13,8 +13,14 @@ from sqlalchemy.orm import Session
 
 from driver_monitoring.backend.database import load_backend_config, session_scope
 from driver_monitoring.backend.models import AnalysisJob, ReportArtifact
-from driver_monitoring.backend.repositories import AnalysisJobRepository
-from driver_monitoring.backend.services import copy_artifact_to_backend, persist_session_report, reset_job_results, resolve_job_source_paths
+from driver_monitoring.backend.repositories import AnalysisJobRepository, UploadedVideoRepository
+from driver_monitoring.backend.services import (
+    copy_artifact_to_backend,
+    persist_session_report,
+    reconcile_edge_events_for_uploaded_video,
+    reset_job_results,
+    resolve_job_source_paths,
+)
 from driver_monitoring.pipeline import PipelineConfig
 from driver_monitoring.runner import FrameAnalysis, run_headless
 from driver_monitoring.reporting import SessionReport
@@ -159,13 +165,26 @@ def process_analysis_job(job_id: str, config_path: str = "config.toml", stop_eve
                 )
 
             path_by_source_name = _build_source_lookup(source_paths)
+            uploaded_video_by_path = {
+                video.stored_path: video.id
+                for video in UploadedVideoRepository(session).list_by_ids(job.uploaded_video_ids)
+            }
             for report in batch_report.session_reports:
-                persist_session_report(
+                source_path = path_by_source_name.get(report.source_name)
+                persisted_session = persist_session_report(
                     session,
                     job,
-                    path_by_source_name.get(report.source_name),
+                    source_path,
                     report,
                 )
+                if source_path and source_path in uploaded_video_by_path:
+                    reconcile_edge_events_for_uploaded_video(
+                        session=session,
+                        job=job,
+                        analysis_session=persisted_session,
+                        uploaded_video_id=uploaded_video_by_path[source_path],
+                        report=report,
+                    )
 
             job.status = "completed"
             job.progress_phase = "completed"

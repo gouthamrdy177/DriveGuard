@@ -17,14 +17,29 @@ from driver_monitoring.backend.schemas import (
     AnalysisSessionListDto,
     AnalysisSessionDto,
     CreateAnalysisJobRequestDto,
+    DeviceDto,
+    DeviceSessionDto,
+    EdgeEventDto,
     HealthDto,
     IncidentListDto,
     IncidentDto,
     QueueMetadataDto,
     ReportArtifactDto,
+    SessionEdgeSummaryDto,
+    UpsertDeviceRequestDto,
+    UpsertDeviceSessionRequestDto,
+    UpsertEdgeEventRequestDto,
     UploadedVideoDto,
 )
-from driver_monitoring.backend.services import BackendValidationError, create_analysis_job, store_uploaded_video
+from driver_monitoring.backend.services import (
+    BackendValidationError,
+    build_session_edge_summary,
+    create_analysis_job,
+    store_uploaded_video,
+    upsert_device,
+    upsert_device_session,
+    upsert_edge_event,
+)
 from driver_monitoring.contracts import AnalyzeBatchRequestDto, AnalyzeVideoRequestDto, BatchReportDto
 from driver_monitoring.core import analyze_batch, analyze_video
 
@@ -92,6 +107,60 @@ def upload_video(
 ) -> UploadedVideoDto:
     stored_video = store_uploaded_video(session, file, _config_path(), source_origin=source_origin)
     return UploadedVideoDto.model_validate(stored_video)
+
+
+@app.put(
+    "/mobile/devices/{device_id}",
+    response_model=DeviceDto,
+    tags=["mobile"],
+    summary="Register or refresh one Android edge device",
+)
+def upsert_mobile_device(
+    device_id: str,
+    request: UpsertDeviceRequestDto,
+    session: Session = Depends(get_db),
+) -> DeviceDto:
+    try:
+        device = upsert_device(session, device_id, request)
+        return DeviceDto.model_validate(device)
+    except BackendValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put(
+    "/mobile/device-sessions/{device_session_id}",
+    response_model=DeviceSessionDto,
+    tags=["mobile"],
+    summary="Register or update one Android device session",
+)
+def upsert_mobile_device_session(
+    device_session_id: str,
+    request: UpsertDeviceSessionRequestDto,
+    session: Session = Depends(get_db),
+) -> DeviceSessionDto:
+    try:
+        device_session = upsert_device_session(session, device_session_id, request)
+        return DeviceSessionDto.model_validate(device_session)
+    except BackendValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put(
+    "/mobile/edge-events/{edge_event_id}",
+    response_model=EdgeEventDto,
+    tags=["mobile"],
+    summary="Register or update one Android edge event with local context",
+)
+def upsert_mobile_edge_event(
+    edge_event_id: str,
+    request: UpsertEdgeEventRequestDto,
+    session: Session = Depends(get_db),
+) -> EdgeEventDto:
+    try:
+        edge_event = upsert_edge_event(session, edge_event_id, request)
+        return EdgeEventDto.model_validate(edge_event)
+    except BackendValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post(
@@ -202,6 +271,22 @@ def get_session(session_id: str, session: Session = Depends(get_db)) -> Analysis
     if record is None:
         raise HTTPException(status_code=404, detail="Analysis session not found.")
     return AnalysisSessionDto.model_validate(record)
+
+
+@app.get(
+    "/sessions/{session_id}/edge-summary",
+    response_model=SessionEdgeSummaryDto,
+    tags=["sessions"],
+    summary="Get Android edge context linked to one analysis session",
+)
+def get_session_edge_summary(
+    session_id: str,
+    session: Session = Depends(get_db),
+) -> SessionEdgeSummaryDto:
+    record = AnalysisJobRepository(session).get_session(session_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Analysis session not found.")
+    return build_session_edge_summary(session, record)
 
 
 @app.get(

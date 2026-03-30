@@ -90,6 +90,15 @@ interface LocalCaptureDao {
     )
     suspend fun listPendingClips(limit: Int = 10): List<LocalClipRecordEntity>
 
+    @Query("SELECT * FROM local_clip_records WHERE id = :clipId LIMIT 1")
+    suspend fun getClipById(clipId: Long): LocalClipRecordEntity?
+
+    @Query("SELECT * FROM local_risk_events WHERE id = :eventId LIMIT 1")
+    suspend fun getRiskEventById(eventId: String): LocalRiskEventEntity?
+
+    @Query("SELECT * FROM local_drive_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getSessionById(sessionId: String): LocalDriveSessionEntity?
+
     @Query(
         """
         UPDATE local_risk_events

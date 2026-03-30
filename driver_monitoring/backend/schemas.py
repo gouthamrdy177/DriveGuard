@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -22,6 +22,115 @@ class UploadedVideoDto(BaseModel):
     content_type: Optional[str]
     size_bytes: int
     created_at: datetime
+
+
+class DeviceDto(BaseModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: str
+    platform: str
+    display_name: Optional[str]
+    manufacturer: Optional[str]
+    model: Optional[str]
+    os_version: Optional[str]
+    app_version: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+    last_seen_at: datetime
+
+
+class DeviceSessionDto(BaseModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: str
+    device_id: str
+    source_origin: str
+    backend_url: Optional[str]
+    status: str
+    started_at: datetime
+    ended_at: Optional[datetime]
+    created_at: datetime
+    updated_at: datetime
+
+
+class EdgeEventDto(BaseModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: str
+    device_session_id: str
+    uploaded_video_id: Optional[str]
+    analysis_job_id: Optional[str]
+    analysis_session_id: Optional[str]
+    source_origin: str
+    suspected_event_type: str
+    suspected_event_title: Optional[str]
+    local_confidence: float
+    local_priority_score: int
+    triggered_at: datetime
+    capture_started_at: Optional[datetime]
+    capture_ended_at: Optional[datetime]
+    clip_file_name: Optional[str]
+    edge_signals: dict[str, Any]
+    server_confirmation_status: str
+    server_confirmed_event_types: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class UpsertDeviceRequestDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: Literal["android"] = "android"
+    display_name: Optional[str] = None
+    manufacturer: Optional[str] = None
+    model: Optional[str] = None
+    os_version: Optional[str] = None
+    app_version: Optional[str] = None
+
+
+class UpsertDeviceSessionRequestDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str
+    source_origin: Literal["android_upload"] = "android_upload"
+    backend_url: Optional[str] = None
+    status: Literal["active", "stopped", "uploading", "completed"] = "active"
+    started_at: datetime
+    ended_at: Optional[datetime] = None
+
+
+class UpsertEdgeEventRequestDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_session_id: str
+    uploaded_video_id: Optional[str] = None
+    analysis_job_id: Optional[str] = None
+    analysis_session_id: Optional[str] = None
+    source_origin: Literal["android_upload"] = "android_upload"
+    suspected_event_type: str
+    suspected_event_title: Optional[str] = None
+    local_confidence: float = Field(ge=0.0, le=1.0)
+    local_priority_score: int = Field(ge=0, le=100)
+    triggered_at: datetime
+    capture_started_at: Optional[datetime] = None
+    capture_ended_at: Optional[datetime] = None
+    clip_file_name: Optional[str] = None
+    edge_signals: dict[str, Any] = Field(default_factory=dict)
+
+
+class SessionEdgeSummaryDto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    source_origin: str
+    has_edge_context: bool
+    local_suspected_count: int
+    confirmed_count: int
+    not_confirmed_count: int
+    pending_confirmation_count: int
+    device: Optional[DeviceDto] = None
+    device_session: Optional[DeviceSessionDto] = None
+    edge_events: list[EdgeEventDto] = Field(default_factory=list)
 
 
 class CreateAnalysisJobRequestDto(BaseModel):

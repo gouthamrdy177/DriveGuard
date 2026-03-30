@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.driveguard.mobile.data.local.LocalCaptureRepository
 import com.driveguard.mobile.data.remote.DriveGuardBackendClient
+import com.driveguard.mobile.data.remote.syncEdgeContextForClip
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -50,10 +51,25 @@ class PendingClipUploadWorker(
                     clipId = clip.id,
                     uploadedVideoId = uploadedVideo.id,
                 )
+                syncEdgeContextForClip(
+                    appContext = applicationContext,
+                    backendClient = backendClient,
+                    localCaptureRepository = repository,
+                    clip = clip,
+                    uploadedVideoId = uploadedVideo.id,
+                )
 
                 val job = backendClient.createAnalysisJob(
                     baseUrl = clip.backendUrl,
                     uploadedVideoId = uploadedVideo.id,
+                )
+                syncEdgeContextForClip(
+                    appContext = applicationContext,
+                    backendClient = backendClient,
+                    localCaptureRepository = repository,
+                    clip = clip,
+                    uploadedVideoId = uploadedVideo.id,
+                    analysisJobId = job.id,
                 )
                 repository.markJobCreated(
                     clipId = clip.id,

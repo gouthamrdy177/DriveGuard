@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from uuid import uuid4
@@ -8,14 +9,42 @@ from uuid import uuid4
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
-from driver_monitoring.backend.models import AnalysisJob, AnalysisSession, Incident, ReportArtifact, UploadedVideo
-from driver_monitoring.backend.repositories import AnalysisJobRepository, UploadedVideoRepository
-from driver_monitoring.backend.schemas import CreateAnalysisJobRequestDto
+from driver_monitoring.backend.models import (
+    AnalysisJob,
+    AnalysisSession,
+    Device,
+    DeviceSession,
+    EdgeEvent,
+    Incident,
+    ReportArtifact,
+    UploadedVideo,
+)
+from driver_monitoring.backend.repositories import (
+    AnalysisJobRepository,
+    DeviceRepository,
+    DeviceSessionRepository,
+    EdgeEventRepository,
+    UploadedVideoRepository,
+)
+from driver_monitoring.backend.schemas import (
+    CreateAnalysisJobRequestDto,
+    DeviceDto,
+    DeviceSessionDto,
+    EdgeEventDto,
+    SessionEdgeSummaryDto,
+    UpsertDeviceRequestDto,
+    UpsertDeviceSessionRequestDto,
+    UpsertEdgeEventRequestDto,
+)
 from driver_monitoring.config import load_app_config
 
 
 class BackendValidationError(ValueError):
     pass
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def normalize_backend_path(path: str) -> str:
@@ -66,6 +95,140 @@ def create_analysis_job(session: Session, payload: CreateAnalysisJobRequestDto) 
         config_path=payload.config_path,
     )
     return AnalysisJobRepository(session).add(job)
+
+
+def upsert_device(
+    session: Session,
+    device_id: str,
+    payload: UpsertDeviceRequestDto,
+) -> Device:
+    repository = DeviceRepository(session)
+    device = repository.get(device_id)
+    now = utcnow()
+
+    if device is None:
+        device = Device(
+            id=device_id,
+            platform=payload.platform,
+            display_name=payload.display_name,
+            manufacturer=payload.manufacturer,
+            model=payload.model,
+            os_version=payload.os_version,
+            app_version=payload.app_version,
+            created_at=now,
+            updated_at=now,
+            last_seen_at=now,
+        )
+        return repository.add(device)
+
+    device.platform = payload.platform
+    device.display_name = payload.display_name
+    device.manufacturer = payload.manufacturer
+    device.model = payload.model
+    device.os_version = payload.os_version
+    device.app_version = payload.app_version
+    device.updated_at = now
+    device.last_seen_at = now
+    session.flush()
+    return device
+
+
+def upsert_device_session(
+    session: Session,
+    device_session_id: str,
+    payload: UpsertDeviceSessionRequestDto,
+) -> DeviceSession:
+    if DeviceRepository(session).get(payload.device_id) is None:
+        raise BackendValidationError(f"Device '{payload.device_id}' does not exist.")
+
+    repository = DeviceSessionRepository(session)
+    device_session = repository.get(device_session_id)
+    now = utcnow()
+
+    if device_session is None:
+        device_session = DeviceSession(
+            id=device_session_id,
+            device_id=payload.device_id,
+            source_origin=payload.source_origin,
+            backend_url=payload.backend_url,
+            status=payload.status,
+            started_at=payload.started_at,
+            ended_at=payload.ended_at,
+            created_at=now,
+            updated_at=now,
+        )
+        return repository.add(device_session)
+
+    device_session.device_id = payload.device_id
+    device_session.source_origin = payload.source_origin
+    device_session.backend_url = payload.backend_url
+    device_session.status = payload.status
+    device_session.started_at = payload.started_at
+    device_session.ended_at = payload.ended_at
+    device_session.updated_at = now
+    session.flush()
+    return device_session
+
+
+def upsert_edge_event(
+    session: Session,
+    edge_event_id: str,
+    payload: UpsertEdgeEventRequestDto,
+) -> EdgeEvent:
+    if DeviceSessionRepository(session).get(payload.device_session_id) is None:
+        raise BackendValidationError(f"Device session '{payload.device_session_id}' does not exist.")
+    if payload.uploaded_video_id and UploadedVideoRepository(session).get(payload.uploaded_video_id) is None:
+        raise BackendValidationError(f"Uploaded video '{payload.uploaded_video_id}' does not exist.")
+    if payload.analysis_job_id and AnalysisJobRepository(session).get(payload.analysis_job_id) is None:
+        raise BackendValidationError(f"Analysis job '{payload.analysis_job_id}' does not exist.")
+    if payload.analysis_session_id and AnalysisJobRepository(session).get_session(payload.analysis_session_id) is None:
+        raise BackendValidationError(f"Analysis session '{payload.analysis_session_id}' does not exist.")
+
+    repository = EdgeEventRepository(session)
+    edge_event = repository.get(edge_event_id)
+    now = utcnow()
+
+    if edge_event is None:
+        edge_event = EdgeEvent(
+            id=edge_event_id,
+            device_session_id=payload.device_session_id,
+            uploaded_video_id=payload.uploaded_video_id,
+            analysis_job_id=payload.analysis_job_id,
+            analysis_session_id=payload.analysis_session_id,
+            source_origin=payload.source_origin,
+            suspected_event_type=payload.suspected_event_type,
+            suspected_event_title=payload.suspected_event_title,
+            local_confidence=payload.local_confidence,
+            local_priority_score=payload.local_priority_score,
+            triggered_at=payload.triggered_at,
+            capture_started_at=payload.capture_started_at,
+            capture_ended_at=payload.capture_ended_at,
+            clip_file_name=payload.clip_file_name,
+            edge_signals=dict(payload.edge_signals),
+            server_confirmation_status="pending",
+            server_confirmed_event_types=[],
+            created_at=now,
+            updated_at=now,
+        )
+        return repository.add(edge_event)
+
+    edge_event.device_session_id = payload.device_session_id
+    edge_event.uploaded_video_id = payload.uploaded_video_id or edge_event.uploaded_video_id
+    edge_event.analysis_job_id = payload.analysis_job_id or edge_event.analysis_job_id
+    edge_event.analysis_session_id = payload.analysis_session_id or edge_event.analysis_session_id
+    edge_event.source_origin = payload.source_origin
+    edge_event.suspected_event_type = payload.suspected_event_type
+    edge_event.suspected_event_title = payload.suspected_event_title
+    edge_event.local_confidence = payload.local_confidence
+    edge_event.local_priority_score = payload.local_priority_score
+    edge_event.triggered_at = payload.triggered_at
+    edge_event.capture_started_at = payload.capture_started_at
+    edge_event.capture_ended_at = payload.capture_ended_at
+    edge_event.clip_file_name = payload.clip_file_name
+    edge_event.edge_signals = dict(payload.edge_signals)
+    edge_event.updated_at = now
+    session.flush()
+    return edge_event
 
 
 def _normalize_source_paths(source_paths: list[str]) -> list[str]:
@@ -197,6 +360,88 @@ def persist_session_report(
     return session_row
 
 
+def reconcile_edge_events_for_uploaded_video(
+    session: Session,
+    job: AnalysisJob,
+    analysis_session: AnalysisSession,
+    uploaded_video_id: str,
+    report: object,
+) -> None:
+    from driver_monitoring.reporting import SessionReport
+
+    if not isinstance(report, SessionReport):
+        raise TypeError("Expected SessionReport.")
+
+    edge_events = EdgeEventRepository(session).list_for_uploaded_video(uploaded_video_id)
+    if not edge_events:
+        return
+
+    server_event_types = {incident.event_type for incident in report.incidents}
+
+    for edge_event in edge_events:
+        confirmed_types = sorted(
+            server_event_types.intersection(_expected_server_event_types(edge_event.suspected_event_type))
+        )
+        edge_event.analysis_job_id = job.id
+        edge_event.analysis_session_id = analysis_session.id
+        edge_event.server_confirmed_event_types = confirmed_types
+        edge_event.server_confirmation_status = "confirmed" if confirmed_types else "not_confirmed"
+        edge_event.updated_at = utcnow()
+
+    session.flush()
+
+
+def build_session_edge_summary(
+    session: Session,
+    analysis_session: AnalysisSession,
+) -> SessionEdgeSummaryDto:
+    if analysis_session.source_origin != "android_upload":
+        return SessionEdgeSummaryDto(
+            session_id=analysis_session.id,
+            source_origin=analysis_session.source_origin,
+            has_edge_context=False,
+            local_suspected_count=0,
+            confirmed_count=0,
+            not_confirmed_count=0,
+            pending_confirmation_count=0,
+            device=None,
+            device_session=None,
+            edge_events=[],
+        )
+
+    edge_events = EdgeEventRepository(session).list_for_analysis_session(analysis_session.id)
+    if not edge_events:
+        return SessionEdgeSummaryDto(
+            session_id=analysis_session.id,
+            source_origin=analysis_session.source_origin,
+            has_edge_context=False,
+            local_suspected_count=0,
+            confirmed_count=0,
+            not_confirmed_count=0,
+            pending_confirmation_count=0,
+            device=None,
+            device_session=None,
+            edge_events=[],
+        )
+
+    device_session = DeviceSessionRepository(session).get(edge_events[0].device_session_id)
+    device = DeviceRepository(session).get(device_session.device_id) if device_session is not None else None
+    edge_event_dtos = [EdgeEventDto.model_validate(edge_event) for edge_event in edge_events]
+
+    return SessionEdgeSummaryDto(
+        session_id=analysis_session.id,
+        source_origin=analysis_session.source_origin,
+        has_edge_context=True,
+        local_suspected_count=len(edge_event_dtos),
+        confirmed_count=sum(1 for event in edge_event_dtos if event.server_confirmation_status == "confirmed"),
+        not_confirmed_count=sum(1 for event in edge_event_dtos if event.server_confirmation_status == "not_confirmed"),
+        pending_confirmation_count=sum(1 for event in edge_event_dtos if event.server_confirmation_status == "pending"),
+        device=DeviceDto.model_validate(device) if device is not None else None,
+        device_session=DeviceSessionDto.model_validate(device_session) if device_session is not None else None,
+        edge_events=edge_event_dtos,
+    )
+
+
 def copy_artifact_to_backend(path: str, config_path: str = "config.toml", subdirectory: Optional[str] = None) -> str:
     app_config = load_app_config(config_path)
     artifacts_directory = Path(normalize_backend_path(app_config.backend.artifacts_directory))
@@ -209,3 +454,15 @@ def copy_artifact_to_backend(path: str, config_path: str = "config.toml", subdir
         shutil.copy2(source, destination)
         return normalize_backend_path(str(destination))
     return normalize_backend_path(str(source))
+
+
+def _expected_server_event_types(suspected_event_type: str) -> set[str]:
+    expected_map = {
+        "phone_usage_suspected": {"PHONE_USE"},
+        "distraction_suspected": {"DISTRACTION"},
+        "object_distraction_suspected": {"DISTRACTION", "PHONE_USE"},
+        "drowsiness_suspected": {"DROWSINESS"},
+        "severe_drowsiness_suspected": {"DROWSINESS"},
+        "face_missing": set(),
+    }
+    return expected_map.get(suspected_event_type, set())

@@ -21,6 +21,111 @@ import java.io.IOException
 class DriveGuardBackendClient(
     private val httpClient: OkHttpClient = OkHttpClient(),
 ) {
+    suspend fun upsertMobileDevice(
+        baseUrl: String,
+        device: EdgeDevicePayload,
+    ): EdgeDeviceResponse = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("platform", device.platform)
+            .put("display_name", device.displayName)
+            .put("manufacturer", device.manufacturer)
+            .put("model", device.model)
+            .put("os_version", device.osVersion)
+            .put("app_version", device.appVersion)
+            .toString()
+            .toRequestBody("application/json".toMediaTypeOrNull())
+
+        requestJson(
+            url = "${baseUrl.normalizeBaseUrl()}/mobile/devices/${device.id}",
+            method = "PUT",
+            body = body,
+        ) { json ->
+            EdgeDeviceResponse(
+                id = json.getString("id"),
+                platform = json.getString("platform"),
+                displayName = json.optString("display_name").ifBlank { null },
+                manufacturer = json.optString("manufacturer").ifBlank { null },
+                model = json.optString("model").ifBlank { null },
+                osVersion = json.optString("os_version").ifBlank { null },
+                appVersion = json.optString("app_version").ifBlank { null },
+            )
+        }
+    }
+
+    suspend fun upsertDeviceSession(
+        baseUrl: String,
+        payload: EdgeDeviceSessionPayload,
+    ): EdgeDeviceSessionResponse = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("device_id", payload.deviceId)
+            .put("source_origin", payload.sourceOrigin)
+            .put("backend_url", payload.backendUrl)
+            .put("status", payload.status)
+            .put("started_at", payload.startedAtIso)
+            .put("ended_at", payload.endedAtIso)
+            .toString()
+            .toRequestBody("application/json".toMediaTypeOrNull())
+
+        requestJson(
+            url = "${baseUrl.normalizeBaseUrl()}/mobile/device-sessions/${payload.id}",
+            method = "PUT",
+            body = body,
+        ) { json ->
+            EdgeDeviceSessionResponse(
+                id = json.getString("id"),
+                deviceId = json.getString("device_id"),
+                status = json.getString("status"),
+                sourceOrigin = json.getString("source_origin"),
+                startedAtIso = json.getString("started_at"),
+                endedAtIso = json.optString("ended_at").ifBlank { null },
+            )
+        }
+    }
+
+    suspend fun upsertEdgeEvent(
+        baseUrl: String,
+        payload: EdgeEventPayload,
+    ): EdgeEventResponse = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("device_session_id", payload.deviceSessionId)
+            .put("uploaded_video_id", payload.uploadedVideoId)
+            .put("analysis_job_id", payload.analysisJobId)
+            .put("analysis_session_id", payload.analysisSessionId)
+            .put("source_origin", payload.sourceOrigin)
+            .put("suspected_event_type", payload.suspectedEventType)
+            .put("suspected_event_title", payload.suspectedEventTitle)
+            .put("local_confidence", payload.localConfidence)
+            .put("local_priority_score", payload.localPriorityScore)
+            .put("triggered_at", payload.triggeredAtIso)
+            .put("capture_started_at", payload.captureStartedAtIso)
+            .put("capture_ended_at", payload.captureEndedAtIso)
+            .put("clip_file_name", payload.clipFileName)
+            .put("edge_signals", JSONObject(payload.edgeSignals))
+            .toString()
+            .toRequestBody("application/json".toMediaTypeOrNull())
+
+        requestJson(
+            url = "${baseUrl.normalizeBaseUrl()}/mobile/edge-events/${payload.id}",
+            method = "PUT",
+            body = body,
+        ) { json ->
+            EdgeEventResponse(
+                id = json.getString("id"),
+                deviceSessionId = json.getString("device_session_id"),
+                uploadedVideoId = json.optString("uploaded_video_id").ifBlank { null },
+                analysisJobId = json.optString("analysis_job_id").ifBlank { null },
+                analysisSessionId = json.optString("analysis_session_id").ifBlank { null },
+                serverConfirmationStatus = json.optString("server_confirmation_status").ifBlank { "pending" },
+                serverConfirmedEventTypes = buildList {
+                    val array = json.optJSONArray("server_confirmed_event_types") ?: JSONArray()
+                    for (index in 0 until array.length()) {
+                        add(array.optString(index))
+                    }
+                },
+            )
+        }
+    }
+
     suspend fun uploadVideo(
         baseUrl: String,
         clipFile: File,
@@ -76,31 +181,113 @@ class DriveGuardBackendClient(
             .toString()
             .toRequestBody("application/json".toMediaTypeOrNull())
 
-        val request = Request.Builder()
-            .url("${baseUrl.normalizeBaseUrl()}/analysis-jobs")
-            .post(body)
-            .addHeader("Content-Type", "application/json")
-            .build()
-
-        httpClient.newCall(request).execute().use { response ->
-            AnalysisJobPayload.fromJson(JSONObject(response.requireSuccessBody()))
-        }
+        requestJson(
+            url = "${baseUrl.normalizeBaseUrl()}/analysis-jobs",
+            method = "POST",
+            body = body,
+        ) { json -> AnalysisJobPayload.fromJson(json) }
     }
 
     suspend fun fetchJob(
         baseUrl: String,
         jobId: String,
     ): AnalysisJobPayload = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("${baseUrl.normalizeBaseUrl()}/analysis-jobs/$jobId")
-            .get()
-            .build()
+        requestJson(
+            url = "${baseUrl.normalizeBaseUrl()}/analysis-jobs/$jobId",
+            method = "GET",
+            body = null,
+        ) { json -> AnalysisJobPayload.fromJson(json) }
+    }
 
-        httpClient.newCall(request).execute().use { response ->
-            AnalysisJobPayload.fromJson(JSONObject(response.requireSuccessBody()))
+    private fun <T> requestJson(
+        url: String,
+        method: String,
+        body: RequestBody?,
+        parse: (JSONObject) -> T,
+    ): T {
+        val requestBuilder = Request.Builder().url(url)
+        when (method) {
+            "GET" -> requestBuilder.get()
+            "POST" -> requestBuilder.post(body ?: EMPTY_JSON_BODY)
+            "PUT" -> requestBuilder.put(body ?: EMPTY_JSON_BODY)
+            else -> error("Unsupported HTTP method: $method")
+        }
+        if (body != null) {
+            requestBuilder.addHeader("Content-Type", "application/json")
+        }
+
+        httpClient.newCall(requestBuilder.build()).execute().use { response ->
+            return parse(JSONObject(response.requireSuccessBody()))
         }
     }
 }
+
+data class EdgeDevicePayload(
+    val id: String,
+    val platform: String = "android",
+    val displayName: String?,
+    val manufacturer: String?,
+    val model: String?,
+    val osVersion: String?,
+    val appVersion: String?,
+)
+
+data class EdgeDeviceResponse(
+    val id: String,
+    val platform: String,
+    val displayName: String?,
+    val manufacturer: String?,
+    val model: String?,
+    val osVersion: String?,
+    val appVersion: String?,
+)
+
+data class EdgeDeviceSessionPayload(
+    val id: String,
+    val deviceId: String,
+    val status: String,
+    val startedAtIso: String,
+    val endedAtIso: String?,
+    val backendUrl: String,
+    val sourceOrigin: String = "android_upload",
+)
+
+data class EdgeDeviceSessionResponse(
+    val id: String,
+    val deviceId: String,
+    val status: String,
+    val sourceOrigin: String,
+    val startedAtIso: String,
+    val endedAtIso: String?,
+)
+
+data class EdgeEventPayload(
+    val id: String,
+    val deviceSessionId: String,
+    val suspectedEventType: String,
+    val suspectedEventTitle: String?,
+    val localConfidence: Double,
+    val localPriorityScore: Int,
+    val triggeredAtIso: String,
+    val captureStartedAtIso: String?,
+    val captureEndedAtIso: String?,
+    val clipFileName: String?,
+    val edgeSignals: Map<String, String>,
+    val uploadedVideoId: String? = null,
+    val analysisJobId: String? = null,
+    val analysisSessionId: String? = null,
+    val sourceOrigin: String = "android_upload",
+)
+
+data class EdgeEventResponse(
+    val id: String,
+    val deviceSessionId: String,
+    val uploadedVideoId: String?,
+    val analysisJobId: String?,
+    val analysisSessionId: String?,
+    val serverConfirmationStatus: String,
+    val serverConfirmedEventTypes: List<String>,
+)
 
 data class UploadedVideoPayload(
     val id: String,
@@ -198,3 +385,5 @@ private class ProgressRequestBody(
         }
     }
 }
+
+private val EMPTY_JSON_BODY = "{}".toRequestBody("application/json".toMediaTypeOrNull())

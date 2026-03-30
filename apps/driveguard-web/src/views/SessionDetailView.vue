@@ -3,8 +3,8 @@ import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 
 import SourceBadge from "../components/SourceBadge.vue";
-import { fetchSession, fetchSessionIncidents } from "../services/api";
-import type { AnalysisSessionDto, IncidentDto } from "../types/backend";
+import { fetchSession, fetchSessionEdgeSummary, fetchSessionIncidents } from "../services/api";
+import type { AnalysisSessionDto, IncidentDto, SessionEdgeSummaryDto } from "../types/backend";
 import {
   formatIncidentWindow,
   getDominantIncident,
@@ -21,6 +21,7 @@ const loading = ref<boolean>(true);
 const error = ref<string>("");
 const session = ref<AnalysisSessionDto | null>(null);
 const incidents = ref<IncidentDto[]>([]);
+const edgeSummary = ref<SessionEdgeSummaryDto | null>(null);
 
 const eventCountEntries = computed(() =>
   Object.entries(session.value?.event_counts ?? {}).sort((left, right) => right[1] - left[1]),
@@ -36,17 +37,49 @@ async function loadSession(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const [sessionResponse, incidentsResponse] = await Promise.all([
+    const [sessionResponse, incidentsResponse, edgeSummaryResponse] = await Promise.all([
       fetchSession(props.sessionId),
       fetchSessionIncidents(props.sessionId),
+      fetchSessionEdgeSummary(props.sessionId),
     ]);
     session.value = sessionResponse;
     incidents.value = incidentsResponse.items;
+    edgeSummary.value = edgeSummaryResponse;
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Failed to load session detail.";
   } finally {
     loading.value = false;
   }
+}
+
+function formatEdgeConfidence(confidence: number): string {
+  return `${Math.round(confidence * 100)}%`;
+}
+
+function formatEdgeTimestamp(value: string | null): string {
+  if (!value) {
+    return "—";
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+}
+
+function formatEdgeSignalsPreview(edgeSignals: Record<string, unknown>): string {
+  const entries = Object.entries(edgeSignals).slice(0, 4);
+  if (entries.length === 0) {
+    return "No edge signals stored.";
+  }
+  return entries.map(([key, value]) => `${key}: ${String(value)}`).join(" • ");
+}
+
+function edgeStatusLabel(status: string): string {
+  if (status === "confirmed") {
+    return "Confirmed server-side";
+  }
+  if (status === "not_confirmed") {
+    return "Not confirmed server-side";
+  }
+  return "Awaiting server confirmation";
 }
 
 watch(
@@ -217,6 +250,27 @@ onMounted(() => {
         <div class="glass-panel rounded-4 p-4 h-100">
           <div class="section-title mb-3">Session context</div>
 
+          <div v-if="edgeSummary?.has_edge_context" class="soft-card rounded-4 p-3 mb-3">
+            <div class="fw-semibold mb-2">Android edge summary</div>
+            <div class="small text-secondary mb-2">
+              {{ edgeSummary.local_suspected_count }} suspected locally •
+              {{ edgeSummary.confirmed_count }} confirmed server-side •
+              {{ edgeSummary.not_confirmed_count }} not confirmed
+            </div>
+            <div class="small text-secondary">
+              Device: {{ edgeSummary.device?.display_name ?? edgeSummary.device?.model ?? edgeSummary.device?.id }}
+            </div>
+            <div class="small text-secondary mt-1">
+              Device session: {{ edgeSummary.device_session?.id ?? "unknown" }}
+            </div>
+            <div class="small text-secondary mt-1">
+              Edge window:
+              {{ formatEdgeTimestamp(edgeSummary.device_session?.started_at ?? null) }}
+              →
+              {{ formatEdgeTimestamp(edgeSummary.device_session?.ended_at ?? null) }}
+            </div>
+          </div>
+
           <div class="soft-card rounded-4 p-3 mb-3">
             <div class="fw-semibold mb-2">Event counts</div>
             <div v-if="eventCountEntries.length === 0" class="small text-secondary">No event counts stored.</div>
@@ -249,6 +303,57 @@ onMounted(() => {
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section v-if="edgeSummary?.has_edge_context" class="glass-panel rounded-4 p-4 mt-4">
+      <div class="d-flex justify-content-between align-items-center gap-3 mb-3">
+        <div>
+          <div class="section-title">Android edge suspicion vs server confirmation</div>
+          <div class="small text-secondary">
+            Local Android suspicion is preserved here and compared against the final persisted server analysis.
+          </div>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Local suspicion</th>
+              <th>Confidence</th>
+              <th>Triggered at</th>
+              <th>Edge signals</th>
+              <th>Clip</th>
+              <th>Server result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="edgeEvent in edgeSummary.edge_events" :key="edgeEvent.id">
+              <td class="fw-semibold">
+                <div>{{ edgeEvent.suspected_event_title ?? edgeEvent.suspected_event_type }}</div>
+                <div class="small text-secondary">{{ edgeEvent.suspected_event_type }}</div>
+              </td>
+              <td>
+                <div class="small fw-semibold">{{ formatEdgeConfidence(edgeEvent.local_confidence) }}</div>
+                <div class="small text-secondary">P{{ edgeEvent.local_priority_score }}</div>
+              </td>
+              <td>{{ formatEdgeTimestamp(edgeEvent.triggered_at) }}</td>
+              <td class="small text-secondary">{{ formatEdgeSignalsPreview(edgeEvent.edge_signals) }}</td>
+              <td class="small text-secondary">{{ edgeEvent.clip_file_name ?? "No clip name" }}</td>
+              <td>
+                <div class="fw-semibold">{{ edgeStatusLabel(edgeEvent.server_confirmation_status) }}</div>
+                <div class="small text-secondary">
+                  {{
+                    edgeEvent.server_confirmed_event_types.length > 0
+                      ? edgeEvent.server_confirmed_event_types.join(", ")
+                      : "No matching server event type"
+                  }}
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
   </template>

@@ -7,6 +7,7 @@ import type {
   CreateAnalysisJobRequestDto,
   HealthDto,
   IncidentListDto,
+  SessionEdgeSummaryDto,
   UploadedVideoDto,
 } from "../types/backend";
 
@@ -66,6 +67,10 @@ export async function fetchSessions(jobId?: string): Promise<AnalysisSessionList
 
 export async function fetchSession(sessionId: string): Promise<AnalysisSessionDto> {
   return requestJson<AnalysisSessionDto>(`/sessions/${sessionId}`);
+}
+
+export async function fetchSessionEdgeSummary(sessionId: string): Promise<SessionEdgeSummaryDto> {
+  return requestJson<SessionEdgeSummaryDto>(`/sessions/${sessionId}/edge-summary`);
 }
 
 export async function fetchSessionIncidents(sessionId: string): Promise<IncidentListDto> {

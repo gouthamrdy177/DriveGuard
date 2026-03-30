@@ -32,6 +32,8 @@ class UploadedVideo(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+    edge_events: Mapped[list["EdgeEvent"]] = relationship(back_populates="uploaded_video")
+
 
 class AnalysisJob(Base):
     __tablename__ = "analysis_jobs"
@@ -68,6 +70,7 @@ class AnalysisJob(Base):
         back_populates="job",
         cascade="all, delete-orphan",
     )
+    edge_events: Mapped[list["EdgeEvent"]] = relationship(back_populates="analysis_job")
 
 
 class AnalysisSession(Base):
@@ -94,6 +97,7 @@ class AnalysisSession(Base):
         cascade="all, delete-orphan",
     )
     artifacts: Mapped[list["ReportArtifact"]] = relationship(back_populates="session")
+    edge_events: Mapped[list["EdgeEvent"]] = relationship(back_populates="analysis_session")
 
 
 class Incident(Base):
@@ -125,3 +129,76 @@ class ReportArtifact(Base):
 
     job: Mapped[AnalysisJob] = relationship(back_populates="artifacts")
     session: Mapped[Optional[AnalysisSession]] = relationship(back_populates="artifacts")
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), default="android")
+    display_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    manufacturer: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    os_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    app_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    device_sessions: Mapped[list["DeviceSession"]] = relationship(
+        back_populates="device",
+        cascade="all, delete-orphan",
+    )
+
+
+class DeviceSession(Base):
+    __tablename__ = "device_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), index=True)
+    source_origin: Mapped[str] = mapped_column(String(32), default="android_upload")
+    backend_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    device: Mapped[Device] = relationship(back_populates="device_sessions")
+    edge_events: Mapped[list["EdgeEvent"]] = relationship(
+        back_populates="device_session",
+        cascade="all, delete-orphan",
+    )
+
+
+class EdgeEvent(Base):
+    __tablename__ = "edge_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_session_id: Mapped[str] = mapped_column(ForeignKey("device_sessions.id"), index=True)
+    uploaded_video_id: Mapped[Optional[str]] = mapped_column(ForeignKey("uploaded_videos.id"), nullable=True, index=True)
+    analysis_job_id: Mapped[Optional[str]] = mapped_column(ForeignKey("analysis_jobs.id"), nullable=True, index=True)
+    analysis_session_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("analysis_sessions.id"),
+        nullable=True,
+        index=True,
+    )
+    source_origin: Mapped[str] = mapped_column(String(32), default="android_upload")
+    suspected_event_type: Mapped[str] = mapped_column(String(64), index=True)
+    suspected_event_title: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    local_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    local_priority_score: Mapped[int] = mapped_column(Integer, default=0)
+    triggered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    capture_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    capture_ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    clip_file_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    edge_signals: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    server_confirmation_status: Mapped[str] = mapped_column(String(32), default="pending")
+    server_confirmed_event_types: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    device_session: Mapped[DeviceSession] = relationship(back_populates="edge_events")
+    uploaded_video: Mapped[Optional[UploadedVideo]] = relationship(back_populates="edge_events")
+    analysis_job: Mapped[Optional[AnalysisJob]] = relationship(back_populates="edge_events")
+    analysis_session: Mapped[Optional[AnalysisSession]] = relationship(back_populates="edge_events")

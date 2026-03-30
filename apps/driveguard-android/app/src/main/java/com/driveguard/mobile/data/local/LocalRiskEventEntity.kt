@@ -20,6 +20,8 @@ data class LocalRiskEventEntity(
     val detail: String,
     val severity: String,
     val priorityScore: Int,
+    val localConfidencePercent: Int,
+    val edgeSignalsJson: String,
     val status: String,
     val clipRecordId: Long?,
     val triggeredAtEpochMs: Long,

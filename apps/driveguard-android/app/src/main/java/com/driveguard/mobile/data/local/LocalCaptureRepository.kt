@@ -17,6 +17,9 @@ class LocalCaptureRepository(
     val recentRiskEvents: Flow<List<LocalRiskEventEntity>> = dao.observeRecentRiskEvents()
 
     suspend fun listPendingClips(limit: Int = 10): List<LocalClipRecordEntity> = dao.listPendingClips(limit)
+    suspend fun getClipById(clipId: Long): LocalClipRecordEntity? = dao.getClipById(clipId)
+    suspend fun getRiskEventById(eventId: String): LocalRiskEventEntity? = dao.getRiskEventById(eventId)
+    suspend fun getSessionById(sessionId: String): LocalDriveSessionEntity? = dao.getSessionById(sessionId)
 
     suspend fun startSession(backendUrl: String): String {
         val now = System.currentTimeMillis()
@@ -153,6 +156,8 @@ class LocalCaptureRepository(
         detail: String,
         severity: String,
         priorityScore: Int,
+        localConfidencePercent: Int,
+        edgeSignalsJson: String,
         triggeredAtEpochMs: Long,
     ) {
         val now = System.currentTimeMillis()
@@ -165,6 +170,8 @@ class LocalCaptureRepository(
                 detail = detail,
                 severity = severity,
                 priorityScore = priorityScore,
+                localConfidencePercent = localConfidencePercent,
+                edgeSignalsJson = edgeSignalsJson,
                 status = "triggered",
                 clipRecordId = null,
                 triggeredAtEpochMs = triggeredAtEpochMs,

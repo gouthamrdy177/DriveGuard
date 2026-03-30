@@ -5,7 +5,16 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from driver_monitoring.backend.models import AnalysisJob, AnalysisSession, Incident, ReportArtifact, UploadedVideo
+from driver_monitoring.backend.models import (
+    AnalysisJob,
+    AnalysisSession,
+    Device,
+    DeviceSession,
+    EdgeEvent,
+    Incident,
+    ReportArtifact,
+    UploadedVideo,
+)
 
 
 class UploadedVideoRepository:
@@ -27,6 +36,67 @@ class UploadedVideoRepository:
         rows = list(self.session.scalars(stmt))
         rows_by_id = {row.id: row for row in rows}
         return [rows_by_id[video_id] for video_id in video_ids if video_id in rows_by_id]
+
+
+class DeviceRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, device: Device) -> Device:
+        self.session.add(device)
+        self.session.flush()
+        return device
+
+    def get(self, device_id: str) -> Optional[Device]:
+        return self.session.get(Device, device_id)
+
+
+class DeviceSessionRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, device_session: DeviceSession) -> DeviceSession:
+        self.session.add(device_session)
+        self.session.flush()
+        return device_session
+
+    def get(self, session_id: str) -> Optional[DeviceSession]:
+        stmt = (
+            select(DeviceSession)
+            .options(joinedload(DeviceSession.device), joinedload(DeviceSession.edge_events))
+            .where(DeviceSession.id == session_id)
+        )
+        return self.session.scalars(stmt).unique().one_or_none()
+
+
+class EdgeEventRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, edge_event: EdgeEvent) -> EdgeEvent:
+        self.session.add(edge_event)
+        self.session.flush()
+        return edge_event
+
+    def get(self, edge_event_id: str) -> Optional[EdgeEvent]:
+        stmt = select(EdgeEvent).where(EdgeEvent.id == edge_event_id)
+        return self.session.scalars(stmt).one_or_none()
+
+    def list_for_uploaded_video(self, uploaded_video_id: str) -> list[EdgeEvent]:
+        stmt = (
+            select(EdgeEvent)
+            .where(EdgeEvent.uploaded_video_id == uploaded_video_id)
+            .order_by(EdgeEvent.triggered_at.asc())
+        )
+        return list(self.session.scalars(stmt))
+
+    def list_for_analysis_session(self, analysis_session_id: str) -> list[EdgeEvent]:
+        stmt = (
+            select(EdgeEvent)
+            .where(EdgeEvent.analysis_session_id == analysis_session_id)
+            .order_by(EdgeEvent.triggered_at.asc())
+        )
+        return list(self.session.scalars(stmt))
 
 
 class AnalysisJobRepository:

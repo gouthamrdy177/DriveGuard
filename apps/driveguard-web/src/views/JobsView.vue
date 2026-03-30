@@ -60,14 +60,15 @@ onMounted(() => {
         <span class="stage-badge mb-3">Jobs</span>
         <h1 class="display-6 fw-bold mb-3">Persisted analysis queue</h1>
         <p class="lead mb-0">
-          Track queued, processing, completed, failed, or canceled work from one readable operational screen.
+          Track queued, processing, completed, failed, or canceled work from one readable operational screen,
+          including Android edge uploads alongside web demo flows.
         </p>
       </div>
       <div class="col-lg-4">
         <div class="soft-card rounded-4 p-3">
           <div class="section-title mb-2">Quick path</div>
           <div class="small text-secondary mb-3">
-            Start a fresh clip from desktop upload or browser live demo, then return here to review the queue.
+            Start from desktop upload, browser live demo, or Android edge capture, then return here to review the queue.
           </div>
           <div class="d-flex flex-wrap gap-2">
             <RouterLink class="btn btn-dark btn-sm" :to="{ name: 'new-analysis' }">Desktop upload</RouterLink>

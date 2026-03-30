@@ -52,6 +52,8 @@ data class RiskEventTrigger(
     val detail: String,
     val severityLabel: String,
     val priorityScore: Int,
+    val localConfidencePercent: Int,
+    val edgeSignals: Map<String, String>,
     val triggeredAtEpochMs: Long,
 )
 
@@ -77,6 +79,7 @@ class RiskRuleEngine {
     ): RiskRuleEvaluation {
         val activeAlerts = mutableListOf<RiskAlertState>()
         val newEvents = mutableListOf<RiskEventTrigger>()
+        val edgeSignals = buildEdgeSignals(snapshot, objects)
 
         evaluateRule(
             tracker = faceMissingTracker,
@@ -87,6 +90,8 @@ class RiskRuleEngine {
             type = RiskEventType.FACE_MISSING,
             severityLabel = "high",
             priorityScore = 55,
+            localConfidencePercent = 55,
+            edgeSignals = { edgeSignals },
             detail = { "Driver face has been missing from the frame for at least 2 seconds." },
         ).appendTo(activeAlerts, newEvents)
 
@@ -103,6 +108,8 @@ class RiskRuleEngine {
             type = RiskEventType.DROWSINESS_SUSPECTED,
             severityLabel = "medium",
             priorityScore = 48,
+            localConfidencePercent = 68,
+            edgeSignals = { edgeSignals },
             detail = {
                 when {
                     snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD &&
@@ -127,6 +134,8 @@ class RiskRuleEngine {
             type = RiskEventType.DISTRACTION_SUSPECTED,
             severityLabel = "medium",
             priorityScore = 40,
+            localConfidencePercent = 62,
+            edgeSignals = { edgeSignals },
             detail = {
                 "Head orientation stayed off-center beyond the distraction threshold."
             },
@@ -141,6 +150,8 @@ class RiskRuleEngine {
             type = RiskEventType.PHONE_USAGE_SUSPECTED,
             severityLabel = "high",
             priorityScore = 82,
+            localConfidencePercent = 82,
+            edgeSignals = { edgeSignals },
             detail = {
                 "A phone is visible while the driver gaze proxy points downward."
             },
@@ -157,6 +168,8 @@ class RiskRuleEngine {
             type = RiskEventType.SEVERE_DROWSINESS_SUSPECTED,
             severityLabel = "critical",
             priorityScore = 90,
+            localConfidencePercent = 90,
+            edgeSignals = { edgeSignals },
             detail = {
                 "Eyes remained closed while the head pose suggested a nodding movement."
             },
@@ -171,6 +184,8 @@ class RiskRuleEngine {
             type = RiskEventType.OBJECT_DISTRACTION_SUSPECTED,
             severityLabel = "high",
             priorityScore = 72,
+            localConfidencePercent = 74,
+            edgeSignals = { edgeSignals },
             detail = {
                 "A risk object is present while distraction stays active."
             },
@@ -219,6 +234,25 @@ class RiskRuleEngine {
         return score.coerceIn(0, 100)
     }
 
+    private fun buildEdgeSignals(
+        snapshot: FaceSignalSnapshot,
+        objects: RiskObjectSnapshot,
+    ): Map<String, String> {
+        return mapOf(
+            "face_present" to snapshot.facePresent.toString(),
+            "eye_closure_percent" to snapshot.eyeClosurePercent.toString(),
+            "yawn_percent" to snapshot.yawnPercent.toString(),
+            "head_turn_percent" to snapshot.headTurnPercent.toString(),
+            "head_pitch_percent" to snapshot.headPitchPercent.toString(),
+            "gaze_direction" to snapshot.gazeDirectionLabel,
+            "gaze_down" to snapshot.gazeDown.toString(),
+            "head_nod_detected" to snapshot.headNodDetected.toString(),
+            "phone_detected" to objects.hasPhone.toString(),
+            "drink_detected" to objects.hasDrink.toString(),
+            "risk_object_detected" to objects.hasRiskObject.toString(),
+        )
+    }
+
     private fun evaluateRule(
         tracker: RuleTracker,
         nowEpochMs: Long,
@@ -228,6 +262,8 @@ class RiskRuleEngine {
         type: RiskEventType,
         severityLabel: String,
         priorityScore: Int,
+        localConfidencePercent: Int,
+        edgeSignals: () -> Map<String, String>,
         detail: () -> String,
     ): RuleOutcome {
         if (!conditionMet) {
@@ -254,6 +290,8 @@ class RiskRuleEngine {
                 detail = detail(),
                 severityLabel = severityLabel,
                 priorityScore = priorityScore,
+                localConfidencePercent = localConfidencePercent,
+                edgeSignals = edgeSignals(),
                 triggeredAtEpochMs = nowEpochMs,
             )
         } else {

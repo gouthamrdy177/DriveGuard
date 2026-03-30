@@ -28,8 +28,8 @@ export function getSourceOriginMeta(sourceOrigin: string): SourceOriginMeta {
   }
   if (sourceOrigin === "android_upload") {
     return {
-      label: "Android upload",
-      detail: "Captured from the mobile client.",
+      label: "Android edge",
+      detail: "Captured from the Android edge client with local suspicion pre-triage.",
       tone: "mobile",
     };
   }

@@ -229,6 +229,142 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(cancel_payload["progress_phase"], "canceled")
         self.assertTrue(cancel_payload["cancel_requested"])
 
+    def test_android_edge_context_is_persisted_and_visible_in_session_summary(self) -> None:
+        device_response = self.client.put(
+            "/mobile/devices/device-android-1",
+            json={
+                "platform": "android",
+                "display_name": "Pixel Cabin Demo",
+                "manufacturer": "Google",
+                "model": "Pixel 8",
+                "os_version": "Android 15",
+                "app_version": "0.1.0",
+            },
+        )
+        self.assertEqual(device_response.status_code, 200, device_response.text)
+
+        session_start = "2026-03-30T01:30:00Z"
+        session_end = "2026-03-30T01:36:00Z"
+        device_session_response = self.client.put(
+            "/mobile/device-sessions/device-session-1",
+            json={
+                "device_id": "device-android-1",
+                "source_origin": "android_upload",
+                "backend_url": "http://10.0.2.2:8000",
+                "status": "stopped",
+                "started_at": session_start,
+                "ended_at": session_end,
+            },
+        )
+        self.assertEqual(device_session_response.status_code, 200, device_session_response.text)
+
+        upload_response = self.client.post(
+            "/videos",
+            files={"file": ("android_clip.mp4", b"fake android clip", "video/mp4")},
+            data={"source_origin": "android_upload"},
+        )
+        self.assertEqual(upload_response.status_code, 200, upload_response.text)
+        uploaded_video = upload_response.json()
+
+        edge_event_response = self.client.put(
+            "/mobile/edge-events/edge-event-1",
+            json={
+                "device_session_id": "device-session-1",
+                "uploaded_video_id": uploaded_video["id"],
+                "source_origin": "android_upload",
+                "suspected_event_type": "phone_usage_suspected",
+                "suspected_event_title": "Phone usage suspected",
+                "local_confidence": 0.82,
+                "local_priority_score": 82,
+                "triggered_at": "2026-03-30T01:35:10Z",
+                "capture_started_at": "2026-03-30T01:35:04Z",
+                "capture_ended_at": "2026-03-30T01:35:18Z",
+                "clip_file_name": "driveguard_clip_20260330_013510.mp4",
+                "edge_signals": {
+                    "gaze_down": True,
+                    "phone_detected": True,
+                    "eye_closure_percent": 41,
+                    "head_pitch_percent": 29,
+                },
+            },
+        )
+        self.assertEqual(edge_event_response.status_code, 200, edge_event_response.text)
+
+        session_json = self.temp_path / "android_session.json"
+        session_csv = self.temp_path / "android_session.csv"
+        batch_json = self.temp_path / "android_batch.json"
+        session_json.write_text("{}", encoding="utf-8")
+        session_csv.write_text("event_type\nPHONE_USE\n", encoding="utf-8")
+        batch_json.write_text("{}", encoding="utf-8")
+
+        fake_report = SessionReport(
+            source_name=uploaded_video["stored_path"],
+            frame_count=18,
+            duration_seconds=6.5,
+            score_result=ScoreResult(score=76, penalties={"PHONE_USE": 24}),
+            incidents=[
+                IncidentRecord(
+                    event_type="PHONE_USE",
+                    event_key="PHONE_USE:android:1",
+                    source_name=uploaded_video["stored_path"],
+                    started_at_seconds=1.0,
+                    ended_at_seconds=3.4,
+                    max_severity=24,
+                    occurrences=2,
+                    last_message="phone near face",
+                )
+            ],
+            event_counts={"PHONE_USE": 1},
+            export_json_path=str(session_json),
+            export_csv_path=str(session_csv),
+        )
+        fake_batch = BatchReport(
+            output_directory=str(self.outputs_path),
+            session_reports=[fake_report],
+            total_sources=1,
+            total_incidents=1,
+            average_score=76.0,
+            export_json_path=str(batch_json),
+        )
+        fake_run_result = RunResult(session_reports=[fake_report], batch_report=fake_batch)
+
+        with patch("driver_monitoring.api.enqueue_analysis_job", return_value="inline:android-job"):
+            job_response = self.client.post(
+                "/analysis-jobs",
+                json={
+                    "source_type": "video",
+                    "source_origin": "android_upload",
+                    "source_paths": [],
+                    "uploaded_video_ids": [uploaded_video["id"]],
+                    "config_path": str(self.config_path),
+                },
+            )
+
+        self.assertEqual(job_response.status_code, 200, job_response.text)
+        job_payload = job_response.json()
+
+        with patch("driver_monitoring.backend.jobs.run_headless", return_value=fake_run_result):
+            from driver_monitoring.backend.jobs import process_analysis_job
+
+            process_analysis_job(job_payload["id"], str(self.config_path))
+
+        persisted_job = self.client.get(f"/analysis-jobs/{job_payload['id']}").json()
+        session_id = persisted_job["sessions"][0]["id"]
+
+        edge_summary_response = self.client.get(f"/sessions/{session_id}/edge-summary")
+        self.assertEqual(edge_summary_response.status_code, 200, edge_summary_response.text)
+        edge_summary = edge_summary_response.json()
+        self.assertTrue(edge_summary["has_edge_context"])
+        self.assertEqual(edge_summary["source_origin"], "android_upload")
+        self.assertEqual(edge_summary["local_suspected_count"], 1)
+        self.assertEqual(edge_summary["confirmed_count"], 1)
+        self.assertEqual(edge_summary["pending_confirmation_count"], 0)
+        self.assertEqual(edge_summary["device"]["id"], "device-android-1")
+        self.assertEqual(edge_summary["device_session"]["id"], "device-session-1")
+        self.assertEqual(edge_summary["edge_events"][0]["suspected_event_type"], "phone_usage_suspected")
+        self.assertEqual(edge_summary["edge_events"][0]["server_confirmation_status"], "confirmed")
+        self.assertIn("PHONE_USE", edge_summary["edge_events"][0]["server_confirmed_event_types"])
+
 
 if __name__ == "__main__":
     unittest.main()
