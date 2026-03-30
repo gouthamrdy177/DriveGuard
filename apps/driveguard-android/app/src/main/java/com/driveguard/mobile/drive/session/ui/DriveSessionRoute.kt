@@ -21,15 +21,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,14 +52,25 @@ import com.driveguard.mobile.app.theme.Sand20
 import com.driveguard.mobile.camera.CameraPreviewPane
 import com.driveguard.mobile.camera.DriveSessionCameraController
 import com.driveguard.mobile.camera.LocalRecordingState
+import com.driveguard.mobile.data.remote.AnalysisJobPayload
+import com.driveguard.mobile.data.remote.DriveGuardBackendClient
+import com.driveguard.mobile.settings.data.BackendSettingsRepository
 import java.io.File
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DriveSessionRoute() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraController = remember { DriveSessionCameraController() }
+    val backendSettingsRepository = BackendSettingsRepository.fromCurrentContext()
+    val backendUrl = backendSettingsRepository.rememberBackendUrl()
+    val backendClient = remember { DriveGuardBackendClient() }
+    val coroutineScope = rememberCoroutineScope()
 
     var cameraGranted by remember { mutableStateOf(context.hasPermission(Manifest.permission.CAMERA)) }
     var audioGranted by remember { mutableStateOf(context.hasPermission(Manifest.permission.RECORD_AUDIO)) }
@@ -65,9 +79,70 @@ fun DriveSessionRoute() {
     var cameraError by remember { mutableStateOf<String?>(null) }
     var cameraWarning by remember { mutableStateOf<String?>(null) }
     var latestClipName by rememberSaveable { mutableStateOf<String?>(null) }
+    var latestClipPath by rememberSaveable { mutableStateOf<String?>(null) }
     var latestClipSizeBytes by rememberSaveable { mutableStateOf<Long?>(null) }
     var recordingStateLabel by rememberSaveable { mutableStateOf("Ready") }
     var recordingDetail by rememberSaveable { mutableStateOf("No local clip captured yet.") }
+    var uploadStateLabel by rememberSaveable { mutableStateOf("Idle") }
+    var uploadDetail by rememberSaveable { mutableStateOf("Record a local clip, then send it into the existing backend workflow.") }
+    var uploadProgressPercent by rememberSaveable { mutableStateOf(0) }
+    var uploadedVideoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var createdJobId by rememberSaveable { mutableStateOf<String?>(null) }
+    var backendJobStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var backendJobPhase by rememberSaveable { mutableStateOf<String?>(null) }
+    var backendJobProgressPercent by rememberSaveable { mutableStateOf(0) }
+    var backendJobMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var backendSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(createdJobId, backendUrl) {
+        val jobId = createdJobId ?: return@LaunchedEffect
+        while (true) {
+            val snapshotResult = runCatching {
+                backendClient.fetchJob(
+                    baseUrl = backendUrl,
+                    jobId = jobId,
+                )
+            }
+
+            if (snapshotResult.isFailure) {
+                val error = snapshotResult.exceptionOrNull()
+                backendJobMessage = error?.message ?: "Could not refresh backend job status."
+                break
+            }
+            val snapshot = snapshotResult.getOrThrow()
+
+            applyJobSnapshot(
+                snapshot = snapshot,
+                onStatus = { status ->
+                    backendJobStatus = status
+                },
+                onPhase = { phase ->
+                    backendJobPhase = phase
+                },
+                onProgress = { progress ->
+                    backendJobProgressPercent = progress
+                },
+                onMessage = { message ->
+                    backendJobMessage = message
+                },
+                onSessionId = { sessionId ->
+                    backendSessionId = sessionId
+                },
+            )
+
+            if (snapshot.status in TERMINAL_JOB_STATUSES) {
+                uploadStateLabel = if (snapshot.status == "completed") "Completed" else "Finished"
+                uploadDetail = if (snapshot.status == "completed") {
+                    "Backend analysis finished. You can now inspect this job in the web dashboard."
+                } else {
+                    snapshot.errorMessage ?: snapshot.progressMessage ?: "Backend job finished with status ${snapshot.status}."
+                }
+                break
+            }
+
+            delay(2_000)
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -209,6 +284,7 @@ fun DriveSessionRoute() {
 
                                         is LocalRecordingState.Recording -> {
                                             latestClipName = state.file.name
+                                            latestClipPath = state.file.absolutePath
                                             latestClipSizeBytes = null
                                             recordingStateLabel = "Recording"
                                             recordingDetail = "Recording local clip into temporary storage."
@@ -216,9 +292,13 @@ fun DriveSessionRoute() {
 
                                         is LocalRecordingState.Finalized -> {
                                             latestClipName = state.file.name
+                                            latestClipPath = state.file.absolutePath
                                             latestClipSizeBytes = state.bytes
                                             recordingStateLabel = "Finalized"
                                             recordingDetail = "Local clip saved in the app cache and ready for the next workflow."
+                                            uploadStateLabel = "Ready to send"
+                                            uploadDetail = "Clip finalized locally. Send it to the backend to create an analysis job."
+                                            uploadProgressPercent = 0
                                         }
 
                                         is LocalRecordingState.Error -> {
@@ -238,6 +318,128 @@ fun DriveSessionRoute() {
                             detail = recordingDetail,
                             clipName = latestClipName,
                             clipSizeBytes = latestClipSizeBytes,
+                        )
+
+                        BackendUploadCard(
+                            backendUrl = backendUrl,
+                            uploadStateLabel = uploadStateLabel,
+                            uploadDetail = uploadDetail,
+                            uploadProgressPercent = uploadProgressPercent,
+                            uploadedVideoId = uploadedVideoId,
+                            jobId = createdJobId,
+                            backendJobStatus = backendJobStatus,
+                            backendJobPhase = backendJobPhase,
+                            backendJobProgressPercent = backendJobProgressPercent,
+                            backendJobMessage = backendJobMessage,
+                            backendSessionId = backendSessionId,
+                            canUpload = latestClipPath != null && recordingStateLabel != "Recording",
+                            onUpload = {
+                                val clipPath = latestClipPath
+                                if (clipPath == null) {
+                                    uploadStateLabel = "Error"
+                                    uploadDetail = "No finalized clip is available for upload yet."
+                                    return@BackendUploadCard
+                                }
+
+                                val clipFile = File(clipPath)
+                                if (!clipFile.exists()) {
+                                    uploadStateLabel = "Error"
+                                    uploadDetail = "The local clip file is no longer available."
+                                    return@BackendUploadCard
+                                }
+
+                                coroutineScope.launch {
+                                    uploadStateLabel = "Uploading"
+                                    uploadDetail = "Sending the local clip to the backend storage endpoint."
+                                    uploadProgressPercent = 0
+                                    uploadedVideoId = null
+                                    createdJobId = null
+                                    backendJobStatus = null
+                                    backendJobPhase = null
+                                    backendJobProgressPercent = 0
+                                    backendJobMessage = null
+                                    backendSessionId = null
+
+                                    runCatching {
+                                        val uploadedVideo = backendClient.uploadVideo(
+                                            baseUrl = backendUrl,
+                                            clipFile = clipFile,
+                                            sourceOrigin = "android_upload",
+                                            onProgress = { percent ->
+                                                uploadProgressPercent = percent
+                                            },
+                                        )
+                                        uploadedVideoId = uploadedVideo.id
+                                        uploadStateLabel = "Creating job"
+                                        uploadDetail = "Clip stored on the backend. Creating the analysis job now."
+
+                                        val job = backendClient.createAnalysisJob(
+                                            baseUrl = backendUrl,
+                                            uploadedVideoId = uploadedVideo.id,
+                                        )
+                                        createdJobId = job.id
+                                        applyJobSnapshot(
+                                            snapshot = job,
+                                            onStatus = { status ->
+                                                backendJobStatus = status
+                                            },
+                                            onPhase = { phase ->
+                                                backendJobPhase = phase
+                                            },
+                                            onProgress = { progress ->
+                                                backendJobProgressPercent = progress
+                                            },
+                                            onMessage = { message ->
+                                                backendJobMessage = message
+                                            },
+                                            onSessionId = { sessionId ->
+                                                backendSessionId = sessionId
+                                            },
+                                        )
+                                        uploadStateLabel = "Job created"
+                                        uploadDetail = "Backend job created successfully. The web dashboard can now pick it up."
+                                    }.onFailure { error ->
+                                        uploadStateLabel = "Error"
+                                        uploadDetail = error.message ?: "Could not upload the clip to the backend."
+                                    }
+                                }
+                            },
+                            onRefreshJob = {
+                                val jobId = createdJobId ?: return@BackendUploadCard
+                                coroutineScope.launch {
+                                    uploadDetail = "Refreshing backend job status."
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            backendClient.fetchJob(
+                                                baseUrl = backendUrl,
+                                                jobId = jobId,
+                                            )
+                                        }
+                                    }.onSuccess { snapshot ->
+                                        applyJobSnapshot(
+                                            snapshot = snapshot,
+                                            onStatus = { status ->
+                                                backendJobStatus = status
+                                            },
+                                            onPhase = { phase ->
+                                                backendJobPhase = phase
+                                            },
+                                            onProgress = { progress ->
+                                                backendJobProgressPercent = progress
+                                            },
+                                            onMessage = { message ->
+                                                backendJobMessage = message
+                                            },
+                                            onSessionId = { sessionId ->
+                                                backendSessionId = sessionId
+                                            },
+                                        )
+                                        uploadDetail = "Backend job status refreshed."
+                                    }.onFailure { error ->
+                                        uploadDetail = error.message ?: "Could not refresh backend job status."
+                                    }
+                                }
+                            },
                         )
 
                         Box(
@@ -483,6 +685,143 @@ private fun RecordingControls(
 }
 
 @Composable
+private fun BackendUploadCard(
+    backendUrl: String,
+    uploadStateLabel: String,
+    uploadDetail: String,
+    uploadProgressPercent: Int,
+    uploadedVideoId: String?,
+    jobId: String?,
+    backendJobStatus: String?,
+    backendJobPhase: String?,
+    backendJobProgressPercent: Int,
+    backendJobMessage: String?,
+    backendSessionId: String?,
+    canUpload: Boolean,
+    onUpload: () -> Unit,
+    onRefreshJob: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Backend handoff",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Target: $backendUrl",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Upload state: $uploadStateLabel",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = uploadDetail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            if (uploadStateLabel in setOf("Uploading", "Creating job", "Job created", "Completed", "Finished")) {
+                LinearProgressIndicator(
+                    progress = { (uploadProgressPercent.coerceIn(0, 100) / 100f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Clip upload: $uploadProgressPercent%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink70,
+                )
+            }
+            if (uploadedVideoId != null) {
+                Text(
+                    text = "Uploaded video id: $uploadedVideoId",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
+            if (jobId != null) {
+                Text(
+                    text = "Backend job id: $jobId",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
+            if (backendJobStatus != null) {
+                Text(
+                    text = "Job status: $backendJobStatus",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
+            if (backendJobPhase != null) {
+                Text(
+                    text = "Job phase: $backendJobPhase",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
+            if (jobId != null) {
+                LinearProgressIndicator(
+                    progress = { backendJobProgressPercent.coerceIn(0, 100) / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Backend analysis: $backendJobProgressPercent%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink70,
+                )
+            }
+            if (backendJobMessage != null) {
+                Text(
+                    text = backendJobMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
+            if (backendSessionId != null) {
+                Text(
+                    text = "Session id ready for web review: $backendSessionId",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = onUpload,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    enabled = canUpload && uploadStateLabel != "Uploading" && uploadStateLabel != "Creating job",
+                ) {
+                    Text("Send clip to backend")
+                }
+                OutlinedButton(
+                    onClick = onRefreshJob,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    enabled = jobId != null,
+                ) {
+                    Text("Refresh job")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PreviewPlaceholder(
     title: String,
     body: String,
@@ -518,3 +857,20 @@ private fun formatBytes(bytes: Long): String {
 private fun android.content.Context.hasPermission(permission: String): Boolean {
     return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 }
+
+private fun applyJobSnapshot(
+    snapshot: AnalysisJobPayload,
+    onStatus: (String) -> Unit,
+    onPhase: (String) -> Unit,
+    onProgress: (Int) -> Unit,
+    onMessage: (String?) -> Unit,
+    onSessionId: (String?) -> Unit,
+) {
+    onStatus(snapshot.status)
+    onPhase(snapshot.progressPhase)
+    onProgress(snapshot.progressPercent.toInt().coerceIn(0, 100))
+    onMessage(snapshot.errorMessage ?: snapshot.progressMessage)
+    onSessionId(snapshot.sessionIds.firstOrNull())
+}
+
+private val TERMINAL_JOB_STATUSES = setOf("completed", "failed", "canceled")
