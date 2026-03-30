@@ -74,7 +74,7 @@ interface LocalCaptureDao {
     @Query(
         """
         SELECT * FROM local_risk_events
-        ORDER BY triggeredAtEpochMs DESC
+        ORDER BY priorityScore DESC, triggeredAtEpochMs DESC
         LIMIT :limit
         """,
     )
@@ -84,7 +84,7 @@ interface LocalCaptureDao {
         """
         SELECT * FROM local_clip_records
         WHERE uploadState IN ('pending', 'failed')
-        ORDER BY createdAtEpochMs ASC
+        ORDER BY priorityScore DESC, createdAtEpochMs ASC
         LIMIT :limit
         """,
     )

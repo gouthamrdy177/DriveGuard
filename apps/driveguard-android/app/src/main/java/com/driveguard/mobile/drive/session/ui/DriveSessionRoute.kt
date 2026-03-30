@@ -60,6 +60,7 @@ import com.driveguard.mobile.data.remote.AnalysisJobPayload
 import com.driveguard.mobile.data.remote.DriveGuardBackendClient
 import com.driveguard.mobile.inference.face.FaceLandmarkerAnalyzer
 import com.driveguard.mobile.inference.face.FaceSignalSnapshot
+import com.driveguard.mobile.inference.objects.RiskObjectSnapshot
 import com.driveguard.mobile.drive.session.risk.RiskAlertState
 import com.driveguard.mobile.drive.session.risk.RiskEventTrigger
 import com.driveguard.mobile.drive.session.risk.RiskRuleEngine
@@ -88,8 +89,11 @@ fun DriveSessionRoute() {
     val riskRuleEngine = remember { RiskRuleEngine() }
     val coroutineScope = rememberCoroutineScope()
     var faceSignals by remember { mutableStateOf(FaceSignalSnapshot()) }
+    var objectSnapshot by remember { mutableStateOf(RiskObjectSnapshot()) }
     var faceAnalyzerError by remember { mutableStateOf<String?>(null) }
     var activeRiskAlerts by remember { mutableStateOf<List<RiskAlertState>>(emptyList()) }
+    var localSuspicionScore by rememberSaveable { mutableStateOf(0) }
+    var riskPrioritySummary by rememberSaveable { mutableStateOf("Monitoring") }
     var bufferStateLabel by rememberSaveable { mutableStateOf("Idle") }
     var bufferDetail by rememberSaveable {
         mutableStateOf("Start a drive session to arm the rolling pre-trigger capture buffer.")
@@ -134,10 +138,14 @@ fun DriveSessionRoute() {
                 faceAnalyzerError = null
                 if (!sessionRunning) {
                     activeRiskAlerts = emptyList()
+                    localSuspicionScore = 0
+                    riskPrioritySummary = "Monitoring"
                     riskRuleEngine.reset()
                 } else {
-                    val evaluation = riskRuleEngine.evaluate(snapshot)
+                    val evaluation = riskRuleEngine.evaluate(snapshot, objectSnapshot)
                     activeRiskAlerts = evaluation.activeAlerts
+                    localSuspicionScore = evaluation.localSuspicionScore
+                    riskPrioritySummary = evaluation.prioritySummary
                     evaluation.newEvents.forEach { event ->
                         latestRiskEventTitle = event.title
                         uploadStateLabel = "Useful clip pending"
@@ -150,6 +158,7 @@ fun DriveSessionRoute() {
                                 title = event.title,
                                 detail = event.detail,
                                 severity = event.severityLabel,
+                                priorityScore = event.priorityScore,
                                 triggeredAtEpochMs = event.triggeredAtEpochMs,
                             )
                         }
@@ -188,6 +197,7 @@ fun DriveSessionRoute() {
                                             sourceOrigin = "android_event_buffer",
                                             triggerEventId = captureWindow.triggerEventId,
                                             triggerEventType = captureWindow.triggerEventType,
+                                            priorityScore = captureWindow.priorityScore,
                                             captureStrategy = captureWindow.captureStrategy,
                                             captureStartedAtEpochMs = captureWindow.startedAtEpochMs,
                                             captureEndedAtEpochMs = System.currentTimeMillis(),
@@ -235,6 +245,15 @@ fun DriveSessionRoute() {
                     }
                 }
             },
+            onObjectsReady = { snapshot ->
+                objectSnapshot = snapshot
+                if (sessionRunning) {
+                    val evaluation = riskRuleEngine.evaluate(faceSignals, snapshot)
+                    activeRiskAlerts = evaluation.activeAlerts
+                    localSuspicionScore = evaluation.localSuspicionScore
+                    riskPrioritySummary = evaluation.prioritySummary
+                }
+            },
             onError = { message ->
                 faceAnalyzerError = message
             },
@@ -279,6 +298,7 @@ fun DriveSessionRoute() {
                             sourceOrigin = "android_event_buffer",
                             triggerEventId = captureWindow.triggerEventId,
                             triggerEventType = captureWindow.triggerEventType,
+                            priorityScore = captureWindow.priorityScore,
                             captureStrategy = captureWindow.captureStrategy,
                             captureStartedAtEpochMs = captureWindow.startedAtEpochMs,
                             captureEndedAtEpochMs = System.currentTimeMillis(),
@@ -499,6 +519,9 @@ fun DriveSessionRoute() {
                                 latestRiskEventTitle = null
                                 riskRuleEngine.reset()
                                 activeRiskAlerts = emptyList()
+                                localSuspicionScore = 0
+                                riskPrioritySummary = "Monitoring"
+                                objectSnapshot = RiskObjectSnapshot()
                                 coroutineScope.launch {
                                     currentLocalSessionId = localCaptureRepository.startSession(backendUrl)
                                 }
@@ -512,6 +535,9 @@ fun DriveSessionRoute() {
                                 cameraReady = false
                                 riskRuleEngine.reset()
                                 activeRiskAlerts = emptyList()
+                                localSuspicionScore = 0
+                                riskPrioritySummary = "Monitoring"
+                                objectSnapshot = RiskObjectSnapshot()
                                 bufferStateLabel = "Idle"
                                 bufferDetail = "Drive session stopped. No rolling buffer is active."
                                 recordingStateLabel = "Buffer idle"
@@ -548,9 +574,15 @@ fun DriveSessionRoute() {
                             analyzerError = faceAnalyzerError,
                         )
 
+                        RiskObjectsCard(
+                            objectSnapshot = objectSnapshot,
+                        )
+
                         RiskAlertsCard(
                             activeAlerts = activeRiskAlerts,
                             recentEvents = recentRiskEvents,
+                            localSuspicionScore = localSuspicionScore,
+                            prioritySummary = riskPrioritySummary,
                         )
 
                         BackendUploadCard(
@@ -1004,6 +1036,16 @@ private fun FaceSignalsCard(
                 color = Ink70,
             )
             Text(
+                text = "Head pitch: ${snapshot.headPitchPercent}% | Gaze: ${snapshot.gazeDirectionLabel}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Head nod detected: ${if (snapshot.headNodDetected) "Yes" else "No"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
                 text = snapshot.statusLabel,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Ink70,
@@ -1020,9 +1062,55 @@ private fun FaceSignalsCard(
 }
 
 @Composable
+private fun RiskObjectsCard(
+    objectSnapshot: RiskObjectSnapshot,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Local risk objects",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = objectSnapshot.statusLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            if (objectSnapshot.detections.isEmpty()) {
+                Text(
+                    text = "No phone or drink detected right now.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            } else {
+                objectSnapshot.detections.take(4).forEach { detection ->
+                    Text(
+                        text = "${detection.label} | ${detection.confidencePercent}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink70,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RiskAlertsCard(
     activeAlerts: List<RiskAlertState>,
     recentEvents: List<LocalRiskEventEntity>,
+    localSuspicionScore: Int,
+    prioritySummary: String,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1039,6 +1127,11 @@ private fun RiskAlertsCard(
                 text = "Local risk alerts",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Suspicion score: $localSuspicionScore | Priority: $prioritySummary",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
             )
             if (activeAlerts.isEmpty()) {
                 Text(
@@ -1069,7 +1162,7 @@ private fun RiskAlertsCard(
                 recentEvents.take(4).forEach { event ->
                     val clipLabel = if (event.clipRecordId != null) "clip linked" else event.status
                     Text(
-                        text = "${event.title} | $clipLabel",
+                        text = "${event.title} | p${event.priorityScore} | $clipLabel",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Ink70,
                     )
@@ -1380,6 +1473,7 @@ private fun startRollingCaptureWindow(
         startedAtEpochMs = System.currentTimeMillis(),
         triggerEventId = triggerEvent?.id,
         triggerEventType = triggerEvent?.type?.wireName,
+        priorityScore = triggerEvent?.priorityScore ?: 0,
         keepClip = triggerEvent != null,
     )
     onWindowUpdated(captureWindow)
@@ -1508,6 +1602,7 @@ private data class RollingCaptureWindow(
     val startedAtEpochMs: Long,
     val triggerEventId: String?,
     val triggerEventType: String?,
+    val priorityScore: Int,
     val keepClip: Boolean,
     val captureStrategy: String = "rolling_event_buffer_v1",
 ) {
@@ -1515,6 +1610,7 @@ private data class RollingCaptureWindow(
         return copy(
             triggerEventId = triggerEvent.id,
             triggerEventType = triggerEvent.type.wireName,
+            priorityScore = triggerEvent.priorityScore,
             keepClip = true,
         )
     }

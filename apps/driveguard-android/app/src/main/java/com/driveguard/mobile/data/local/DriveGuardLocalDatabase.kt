@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
         LocalClipRecordEntity::class,
         LocalRiskEventEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class DriveGuardLocalDatabase : RoomDatabase() {

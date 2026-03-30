@@ -32,6 +32,7 @@ data class LocalClipRecordEntity(
     val sourceOrigin: String,
     val triggerEventId: String?,
     val triggerEventType: String?,
+    val priorityScore: Int,
     val captureStrategy: String,
     val captureStartedAtEpochMs: Long?,
     val captureEndedAtEpochMs: Long?,

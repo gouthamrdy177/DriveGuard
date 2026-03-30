@@ -1,8 +1,10 @@
 package com.driveguard.mobile.drive.session.risk
 
 import com.driveguard.mobile.inference.face.FaceSignalSnapshot
+import com.driveguard.mobile.inference.objects.RiskObjectSnapshot
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.max
 
 enum class RiskEventType(
     val wireName: String,
@@ -20,6 +22,18 @@ enum class RiskEventType(
         wireName = "face_missing",
         displayTitle = "Face missing",
     ),
+    PHONE_USAGE_SUSPECTED(
+        wireName = "phone_usage_suspected",
+        displayTitle = "Phone usage suspected",
+    ),
+    SEVERE_DROWSINESS_SUSPECTED(
+        wireName = "severe_drowsiness_suspected",
+        displayTitle = "Severe drowsiness suspected",
+    ),
+    OBJECT_DISTRACTION_SUSPECTED(
+        wireName = "object_distraction_suspected",
+        displayTitle = "Object distraction suspected",
+    ),
 }
 
 data class RiskAlertState(
@@ -27,6 +41,7 @@ data class RiskAlertState(
     val title: String,
     val detail: String,
     val severityLabel: String,
+    val priorityScore: Int,
     val activeSinceEpochMs: Long,
 )
 
@@ -36,27 +51,34 @@ data class RiskEventTrigger(
     val title: String,
     val detail: String,
     val severityLabel: String,
+    val priorityScore: Int,
     val triggeredAtEpochMs: Long,
 )
 
 data class RiskRuleEvaluation(
     val activeAlerts: List<RiskAlertState>,
     val newEvents: List<RiskEventTrigger>,
+    val localSuspicionScore: Int,
+    val prioritySummary: String,
 )
 
 class RiskRuleEngine {
     private val drowsinessTracker = RuleTracker()
     private val distractionTracker = RuleTracker()
     private val faceMissingTracker = RuleTracker()
+    private val phoneUsageTracker = RuleTracker()
+    private val severeDrowsinessTracker = RuleTracker()
+    private val objectDistractionTracker = RuleTracker()
 
     fun evaluate(
         snapshot: FaceSignalSnapshot,
+        objects: RiskObjectSnapshot,
         nowEpochMs: Long = System.currentTimeMillis(),
     ): RiskRuleEvaluation {
         val activeAlerts = mutableListOf<RiskAlertState>()
         val newEvents = mutableListOf<RiskEventTrigger>()
 
-        val faceMissingOutcome = evaluateRule(
+        evaluateRule(
             tracker = faceMissingTracker,
             nowEpochMs = nowEpochMs,
             conditionMet = !snapshot.facePresent,
@@ -64,67 +86,111 @@ class RiskRuleEngine {
             cooldownMs = FACE_MISSING_COOLDOWN_MS,
             type = RiskEventType.FACE_MISSING,
             severityLabel = "high",
-            detail = {
-                "Driver face has been missing from the frame for at least 2 seconds."
-            },
-        )
-        faceMissingOutcome.activeAlert?.let(activeAlerts::add)
-        faceMissingOutcome.newEvent?.let(newEvents::add)
+            priorityScore = 55,
+            detail = { "Driver face has been missing from the frame for at least 2 seconds." },
+        ).appendTo(activeAlerts, newEvents)
 
-        val drowsinessCondition = snapshot.facePresent &&
-            (
-                snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD ||
-                    snapshot.yawnPercent >= DROWSINESS_YAWN_THRESHOLD
-                )
-        val drowsinessDetail = when {
-            snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD &&
-                snapshot.yawnPercent >= DROWSINESS_YAWN_THRESHOLD ->
-                "Eyes look heavily closed and mouth opening is elevated."
-
-            snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD ->
-                "Eye closure stayed above the local drowsiness threshold."
-
-            else ->
-                "Mouth opening stayed above the local drowsiness threshold."
-        }
-        val drowsinessOutcome = evaluateRule(
+        evaluateRule(
             tracker = drowsinessTracker,
             nowEpochMs = nowEpochMs,
-            conditionMet = drowsinessCondition,
+            conditionMet = snapshot.facePresent &&
+                (
+                    snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD ||
+                        snapshot.yawnPercent >= DROWSINESS_YAWN_THRESHOLD
+                    ),
             minDurationMs = DROWSINESS_MIN_DURATION_MS,
             cooldownMs = DROWSINESS_COOLDOWN_MS,
             type = RiskEventType.DROWSINESS_SUSPECTED,
             severityLabel = "medium",
-            detail = { drowsinessDetail },
-        )
-        drowsinessOutcome.activeAlert?.let(activeAlerts::add)
-        drowsinessOutcome.newEvent?.let(newEvents::add)
+            priorityScore = 48,
+            detail = {
+                when {
+                    snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD &&
+                        snapshot.yawnPercent >= DROWSINESS_YAWN_THRESHOLD ->
+                        "Eye closure and yawn intensity stayed above the drowsiness threshold."
 
-        val distractionCondition = snapshot.facePresent &&
-            abs(snapshot.headTurnPercent) >= DISTRACTION_HEAD_TURN_THRESHOLD
-        val distractionDirection = when {
-            snapshot.headTurnPercent >= DISTRACTION_HEAD_TURN_THRESHOLD -> "right"
-            snapshot.headTurnPercent <= -DISTRACTION_HEAD_TURN_THRESHOLD -> "left"
-            else -> "away"
-        }
-        val distractionOutcome = evaluateRule(
+                    snapshot.eyeClosurePercent >= DROWSINESS_EYE_CLOSURE_THRESHOLD ->
+                        "Eye closure stayed above the local drowsiness threshold."
+
+                    else ->
+                        "Yawn intensity stayed above the local drowsiness threshold."
+                }
+            },
+        ).appendTo(activeAlerts, newEvents)
+
+        evaluateRule(
             tracker = distractionTracker,
             nowEpochMs = nowEpochMs,
-            conditionMet = distractionCondition,
+            conditionMet = snapshot.facePresent && abs(snapshot.headTurnPercent) >= DISTRACTION_HEAD_TURN_THRESHOLD,
             minDurationMs = DISTRACTION_MIN_DURATION_MS,
             cooldownMs = DISTRACTION_COOLDOWN_MS,
             type = RiskEventType.DISTRACTION_SUSPECTED,
             severityLabel = "medium",
+            priorityScore = 40,
             detail = {
-                "Head orientation stayed turned to the $distractionDirection beyond the local distraction threshold."
+                "Head orientation stayed off-center beyond the distraction threshold."
             },
+        ).appendTo(activeAlerts, newEvents)
+
+        evaluateRule(
+            tracker = phoneUsageTracker,
+            nowEpochMs = nowEpochMs,
+            conditionMet = snapshot.facePresent && objects.hasPhone && snapshot.gazeDown,
+            minDurationMs = PHONE_USAGE_MIN_DURATION_MS,
+            cooldownMs = PHONE_USAGE_COOLDOWN_MS,
+            type = RiskEventType.PHONE_USAGE_SUSPECTED,
+            severityLabel = "high",
+            priorityScore = 82,
+            detail = {
+                "A phone is visible while the driver gaze proxy points downward."
+            },
+        ).appendTo(activeAlerts, newEvents)
+
+        evaluateRule(
+            tracker = severeDrowsinessTracker,
+            nowEpochMs = nowEpochMs,
+            conditionMet = snapshot.facePresent &&
+                snapshot.eyeClosurePercent >= SEVERE_DROWSINESS_EYE_THRESHOLD &&
+                snapshot.headNodDetected,
+            minDurationMs = SEVERE_DROWSINESS_MIN_DURATION_MS,
+            cooldownMs = SEVERE_DROWSINESS_COOLDOWN_MS,
+            type = RiskEventType.SEVERE_DROWSINESS_SUSPECTED,
+            severityLabel = "critical",
+            priorityScore = 90,
+            detail = {
+                "Eyes remained closed while the head pose suggested a nodding movement."
+            },
+        ).appendTo(activeAlerts, newEvents)
+
+        evaluateRule(
+            tracker = objectDistractionTracker,
+            nowEpochMs = nowEpochMs,
+            conditionMet = snapshot.facePresent && objects.hasRiskObject && abs(snapshot.headTurnPercent) >= OBJECT_DISTRACTION_HEAD_TURN_THRESHOLD,
+            minDurationMs = OBJECT_DISTRACTION_MIN_DURATION_MS,
+            cooldownMs = OBJECT_DISTRACTION_COOLDOWN_MS,
+            type = RiskEventType.OBJECT_DISTRACTION_SUSPECTED,
+            severityLabel = "high",
+            priorityScore = 72,
+            detail = {
+                "A risk object is present while distraction stays active."
+            },
+        ).appendTo(activeAlerts, newEvents)
+
+        val suspicionScore = computeSuspicionScore(
+            activeAlerts = activeAlerts,
+            snapshot = snapshot,
+            objects = objects,
         )
-        distractionOutcome.activeAlert?.let(activeAlerts::add)
-        distractionOutcome.newEvent?.let(newEvents::add)
+        val prioritySummary = activeAlerts
+            .maxByOrNull { alert -> alert.priorityScore }
+            ?.title
+            ?: if (objects.hasRiskObject) "Risk object present" else "Monitoring"
 
         return RiskRuleEvaluation(
-            activeAlerts = activeAlerts,
-            newEvents = newEvents,
+            activeAlerts = activeAlerts.sortedByDescending { alert -> alert.priorityScore },
+            newEvents = newEvents.sortedByDescending { event -> event.priorityScore },
+            localSuspicionScore = suspicionScore,
+            prioritySummary = prioritySummary,
         )
     }
 
@@ -132,6 +198,25 @@ class RiskRuleEngine {
         drowsinessTracker.reset()
         distractionTracker.reset()
         faceMissingTracker.reset()
+        phoneUsageTracker.reset()
+        severeDrowsinessTracker.reset()
+        objectDistractionTracker.reset()
+    }
+
+    private fun computeSuspicionScore(
+        activeAlerts: List<RiskAlertState>,
+        snapshot: FaceSignalSnapshot,
+        objects: RiskObjectSnapshot,
+    ): Int {
+        var score = activeAlerts.maxOfOrNull { alert -> alert.priorityScore } ?: 0
+        if (objects.hasPhone) score = max(score, 25)
+        if (objects.hasDrink) score = max(score, 15)
+        if (snapshot.gazeDown) score = max(score, 20)
+        if (snapshot.headNodDetected) score = max(score, 28)
+        if (activeAlerts.size > 1) {
+            score = (score + 8).coerceAtMost(100)
+        }
+        return score.coerceIn(0, 100)
     }
 
     private fun evaluateRule(
@@ -142,6 +227,7 @@ class RiskRuleEngine {
         cooldownMs: Long,
         type: RiskEventType,
         severityLabel: String,
+        priorityScore: Int,
         detail: () -> String,
     ): RuleOutcome {
         if (!conditionMet) {
@@ -167,6 +253,7 @@ class RiskRuleEngine {
                 title = type.displayTitle,
                 detail = detail(),
                 severityLabel = severityLabel,
+                priorityScore = priorityScore,
                 triggeredAtEpochMs = nowEpochMs,
             )
         } else {
@@ -180,6 +267,7 @@ class RiskRuleEngine {
                 title = type.displayTitle,
                 detail = detail(),
                 severityLabel = severityLabel,
+                priorityScore = priorityScore,
                 activeSinceEpochMs = effectiveActiveSince,
             )
         } else {
@@ -207,19 +295,35 @@ class RiskRuleEngine {
     private data class RuleOutcome(
         val activeAlert: RiskAlertState? = null,
         val newEvent: RiskEventTrigger? = null,
-    )
+    ) {
+        fun appendTo(
+            activeAlerts: MutableList<RiskAlertState>,
+            newEvents: MutableList<RiskEventTrigger>,
+        ) {
+            activeAlert?.let(activeAlerts::add)
+            newEvent?.let(newEvents::add)
+        }
+    }
 
     companion object {
         private const val DROWSINESS_EYE_CLOSURE_THRESHOLD = 72
         private const val DROWSINESS_YAWN_THRESHOLD = 68
         private const val DISTRACTION_HEAD_TURN_THRESHOLD = 28
+        private const val SEVERE_DROWSINESS_EYE_THRESHOLD = 78
+        private const val OBJECT_DISTRACTION_HEAD_TURN_THRESHOLD = 20
 
         private const val DROWSINESS_MIN_DURATION_MS = 2_000L
         private const val DISTRACTION_MIN_DURATION_MS = 1_500L
         private const val FACE_MISSING_MIN_DURATION_MS = 2_000L
+        private const val PHONE_USAGE_MIN_DURATION_MS = 1_200L
+        private const val SEVERE_DROWSINESS_MIN_DURATION_MS = 1_600L
+        private const val OBJECT_DISTRACTION_MIN_DURATION_MS = 1_200L
 
         private const val DROWSINESS_COOLDOWN_MS = 9_000L
         private const val DISTRACTION_COOLDOWN_MS = 7_000L
         private const val FACE_MISSING_COOLDOWN_MS = 8_000L
+        private const val PHONE_USAGE_COOLDOWN_MS = 8_000L
+        private const val SEVERE_DROWSINESS_COOLDOWN_MS = 10_000L
+        private const val OBJECT_DISTRACTION_COOLDOWN_MS = 8_000L
     }
 }

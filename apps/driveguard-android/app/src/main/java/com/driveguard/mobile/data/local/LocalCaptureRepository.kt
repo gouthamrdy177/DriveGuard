@@ -53,6 +53,7 @@ class LocalCaptureRepository(
         sourceOrigin: String = "android_upload",
         triggerEventId: String? = null,
         triggerEventType: String? = null,
+        priorityScore: Int = 0,
         captureStrategy: String = "manual_capture",
         captureStartedAtEpochMs: Long? = null,
         captureEndedAtEpochMs: Long? = null,
@@ -70,6 +71,7 @@ class LocalCaptureRepository(
                 sourceOrigin = sourceOrigin,
                 triggerEventId = triggerEventId,
                 triggerEventType = triggerEventType,
+                priorityScore = priorityScore,
                 captureStrategy = captureStrategy,
                 captureStartedAtEpochMs = captureStartedAtEpochMs,
                 captureEndedAtEpochMs = captureEndedAtEpochMs,
@@ -150,6 +152,7 @@ class LocalCaptureRepository(
         title: String,
         detail: String,
         severity: String,
+        priorityScore: Int,
         triggeredAtEpochMs: Long,
     ) {
         val now = System.currentTimeMillis()
@@ -161,6 +164,7 @@ class LocalCaptureRepository(
                 title = title,
                 detail = detail,
                 severity = severity,
+                priorityScore = priorityScore,
                 status = "triggered",
                 clipRecordId = null,
                 triggeredAtEpochMs = triggeredAtEpochMs,
