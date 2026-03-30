@@ -3,6 +3,7 @@ package com.driveguard.mobile.app
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
@@ -20,6 +21,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.driveguard.mobile.drive.session.ui.DriveSessionRoute
+import com.driveguard.mobile.drive.session.ui.RecentEventsRoute
 import com.driveguard.mobile.home.ui.HomeRoute
 import com.driveguard.mobile.settings.data.BackendSettingsRepository
 import com.driveguard.mobile.settings.ui.BackendSettingsRoute
@@ -44,6 +46,16 @@ fun DriveGuardAndroidApp() {
             icon = {
                 Icon(
                     imageVector = Icons.Outlined.Videocam,
+                    contentDescription = null,
+                )
+            },
+        ),
+        TopLevelDestination(
+            route = DriveGuardRoute.RecentEvents,
+            label = "Events",
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.History,
                     contentDescription = null,
                 )
             },
@@ -102,10 +114,18 @@ fun DriveGuardAndroidApp() {
                             launchSingleTop = true
                         }
                     },
+                    onOpenRecentEvents = {
+                        navController.navigate(DriveGuardRoute.RecentEvents.route) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
             composable(DriveGuardRoute.DriveSession.route) {
                 DriveSessionRoute()
+            }
+            composable(DriveGuardRoute.RecentEvents.route) {
+                RecentEventsRoute()
             }
             composable(DriveGuardRoute.Settings.route) {
                 BackendSettingsRoute(

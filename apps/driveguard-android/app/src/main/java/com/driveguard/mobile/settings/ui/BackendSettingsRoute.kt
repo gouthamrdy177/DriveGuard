@@ -17,18 +17,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.driveguard.mobile.app.theme.Ink70
 import com.driveguard.mobile.app.theme.Sand10
+import com.driveguard.mobile.settings.data.BackendSettings
 import com.driveguard.mobile.settings.data.BackendSettingsRepository
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -36,14 +37,22 @@ fun BackendSettingsRoute(
     repository: BackendSettingsRepository,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    var input by remember { mutableStateOf("") }
-    var persistedUrl by remember { mutableStateOf(BackendSettingsRepository.DEFAULT_BACKEND_URL) }
-    var statusMessage by remember { mutableStateOf("Use your LAN IP or emulator loopback depending on where the backend runs.") }
+    val settings by repository.settings.collectAsState(initial = BackendSettings())
+    var input by rememberSaveable { mutableStateOf("") }
+    var statusMessage by rememberSaveable {
+        mutableStateOf("Use the emulator loopback for local testing or your LAN IP for a real phone.")
+    }
 
-    LaunchedEffect(repository) {
-        val settings = repository.settings.first()
-        persistedUrl = settings.backendUrl
-        input = settings.backendUrl
+    LaunchedEffect(settings.backendUrl) {
+        if (input.isBlank() || input == BackendSettingsRepository.DEFAULT_BACKEND_URL || input == settings.backendUrl) {
+            input = settings.backendUrl
+        }
+    }
+
+    LaunchedEffect(settings.edgeDeviceId) {
+        if (settings.edgeDeviceId.isBlank()) {
+            repository.getOrCreateEdgeDeviceId()
+        }
     }
 
     Surface(
@@ -58,12 +67,12 @@ fun BackendSettingsRoute(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = "Backend settings",
+                text = "Edge settings",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "This value will drive future upload, polling, and device session calls from the Android client.",
+                text = "This screen controls how the Android edge client identifies itself and where useful clips, sessions, and edge events are sent.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Ink70,
             )
@@ -76,8 +85,46 @@ fun BackendSettingsRoute(
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Android edge identity",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Edge device id",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Ink70,
+                    )
+                    Text(
+                        text = settings.edgeDeviceId.ifBlank { "Creating device id..." },
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "This id lets the backend understand Android as an edge client instead of a raw video uploader.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink70,
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    Text(
+                        text = "Backend target",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
@@ -92,9 +139,9 @@ fun BackendSettingsRoute(
                     Button(
                         onClick = {
                             val normalized = input.trim().removeSuffix("/")
-                            input = normalized
-                            persistedUrl = normalized.ifBlank { BackendSettingsRepository.DEFAULT_BACKEND_URL }
-                            statusMessage = "Backend target saved for the next Android modules."
+                            val persistedUrl = normalized.ifBlank { BackendSettingsRepository.DEFAULT_BACKEND_URL }
+                            input = persistedUrl
+                            statusMessage = "Backend target saved for the next drive session."
                             coroutineScope.launch {
                                 repository.saveBackendUrl(persistedUrl)
                             }
@@ -106,10 +153,9 @@ fun BackendSettingsRoute(
                     TextButton(
                         onClick = {
                             input = BackendSettingsRepository.DEFAULT_BACKEND_URL
-                            persistedUrl = BackendSettingsRepository.DEFAULT_BACKEND_URL
-                            statusMessage = "Default emulator backend target restored."
+                            statusMessage = "Emulator default restored."
                             coroutineScope.launch {
-                                repository.saveBackendUrl(persistedUrl)
+                                repository.saveBackendUrl(BackendSettingsRepository.DEFAULT_BACKEND_URL)
                             }
                         },
                     ) {
@@ -117,7 +163,7 @@ fun BackendSettingsRoute(
                     }
 
                     Text(
-                        text = "Current saved target: $persistedUrl",
+                        text = "Current saved target: ${settings.backendUrl}",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                     )

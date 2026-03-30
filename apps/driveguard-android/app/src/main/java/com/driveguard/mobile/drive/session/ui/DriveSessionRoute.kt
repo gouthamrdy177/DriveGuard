@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -444,6 +446,191 @@ fun DriveSessionRoute() {
         }
     }
 
+    val networkStatus = rememberNetworkStatus()
+    val cameraIndicator = when {
+        cameraError != null -> SessionStatusIndicator(
+            label = "Camera",
+            value = "Issue",
+            detail = cameraError ?: "Camera unavailable.",
+            tone = StatusTone.Critical,
+        )
+
+        !cameraGranted -> SessionStatusIndicator(
+            label = "Camera",
+            value = "Blocked",
+            detail = "Camera permission is still missing.",
+            tone = StatusTone.Warning,
+        )
+
+        cameraReady && sessionRunning -> SessionStatusIndicator(
+            label = "Camera",
+            value = "Live",
+            detail = "Front camera preview is actively driving the session.",
+            tone = StatusTone.Success,
+        )
+
+        cameraReady -> SessionStatusIndicator(
+            label = "Camera",
+            value = "Ready",
+            detail = "Preview pipeline is armed for the next session.",
+            tone = StatusTone.Success,
+        )
+
+        else -> SessionStatusIndicator(
+            label = "Camera",
+            value = "Starting",
+            detail = "Preparing the preview pipeline.",
+            tone = StatusTone.Neutral,
+        )
+    }
+    val aiIndicator = when {
+        faceAnalyzerError != null -> SessionStatusIndicator(
+            label = "AI",
+            value = "Attention",
+            detail = faceAnalyzerError ?: "Inference warning.",
+            tone = StatusTone.Warning,
+        )
+
+        !sessionRunning -> SessionStatusIndicator(
+            label = "AI",
+            value = "Standby",
+            detail = "Local face and object rules wake up during a drive session.",
+            tone = StatusTone.Neutral,
+        )
+
+        cameraReady -> SessionStatusIndicator(
+            label = "AI",
+            value = "Live",
+            detail = "Face landmarks, objects, and local rules are being evaluated on-device.",
+            tone = StatusTone.Success,
+        )
+
+        else -> SessionStatusIndicator(
+            label = "AI",
+            value = "Waiting",
+            detail = "Inference will start once the camera feed is ready.",
+            tone = StatusTone.Neutral,
+        )
+    }
+    val networkIndicator = if (networkStatus.isConnected) {
+        SessionStatusIndicator(
+            label = "Network",
+            value = networkStatus.label,
+            detail = networkStatus.detail,
+            tone = StatusTone.Success,
+        )
+    } else {
+        SessionStatusIndicator(
+            label = "Network",
+            value = networkStatus.label,
+            detail = "Local monitoring still works offline. Upload resumes when connectivity returns.",
+            tone = StatusTone.Warning,
+        )
+    }
+    val uploadIndicator = when {
+        uploadStateLabel == "Error" -> SessionStatusIndicator(
+            label = "Upload",
+            value = "Blocked",
+            detail = uploadDetail,
+            tone = StatusTone.Critical,
+        )
+
+        uploadStateLabel in setOf("Uploading", "Creating job", "Job created") ||
+            backendJobStatus in setOf("queued", "running", "processing") -> SessionStatusIndicator(
+            label = "Upload",
+            value = "Syncing",
+            detail = uploadDetail,
+            tone = StatusTone.Success,
+        )
+
+        uploadStateLabel in setOf("Completed", "Finished") || backendSessionId != null -> SessionStatusIndicator(
+            label = "Upload",
+            value = "Ready",
+            detail = "This clip is already linked to backend review data.",
+            tone = StatusTone.Success,
+        )
+
+        latestClipName != null -> SessionStatusIndicator(
+            label = "Upload",
+            value = "Queued",
+            detail = "A useful clip is stored locally and ready for backend handoff.",
+            tone = StatusTone.Warning,
+        )
+
+        else -> SessionStatusIndicator(
+            label = "Upload",
+            value = "Idle",
+            detail = "Nothing is waiting for upload yet.",
+            tone = StatusTone.Neutral,
+        )
+    }
+    val sessionHeadline = when {
+        sessionRunning && latestRiskEventTitle != null ->
+            "$latestRiskEventTitle triggered locally and the useful clip flow is active."
+
+        sessionRunning ->
+            "Live monitoring is active. The phone is watching behavior, objects, and event-triggered clip capture."
+
+        else ->
+            "Ready for demo. Start a drive session to arm the camera, local AI, and rolling useful clip buffer."
+    }
+    val sessionNotices = buildList {
+        if (!cameraGranted) {
+            add(
+                SessionNotice(
+                    title = "Camera permission needed",
+                    body = "Grant camera access to turn the phone into the live driver preview surface.",
+                    tone = StatusTone.Warning,
+                ),
+            )
+        }
+        cameraError?.let { error ->
+            add(
+                SessionNotice(
+                    title = "Camera issue",
+                    body = error,
+                    tone = StatusTone.Critical,
+                ),
+            )
+        }
+        cameraWarning?.let { warning ->
+            add(
+                SessionNotice(
+                    title = "Microphone still missing",
+                    body = warning,
+                    tone = StatusTone.Warning,
+                ),
+            )
+        }
+        faceAnalyzerError?.let { warning ->
+            add(
+                SessionNotice(
+                    title = "Local AI warning",
+                    body = warning,
+                    tone = StatusTone.Warning,
+                ),
+            )
+        }
+        if (!networkStatus.isConnected) {
+            add(
+                SessionNotice(
+                    title = "Offline mode",
+                    body = "Local event detection and useful clip capture still work. Backend upload waits until connectivity returns.",
+                    tone = StatusTone.Neutral,
+                ),
+            )
+        }
+        if (uploadStateLabel == "Error") {
+            add(
+                SessionNotice(
+                    title = "Upload needs attention",
+                    body = uploadDetail,
+                    tone = StatusTone.Critical,
+                ),
+            )
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Sand10,
@@ -476,10 +663,104 @@ fun DriveSessionRoute() {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "The phone now watches local face signals, raises local risk alerts, and only keeps useful clips around triggered events.",
+                    text = "Demo-ready session view for live camera monitoring, local AI, useful clip capture, and backend handoff.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = Ink70,
                 )
+
+                SessionOverviewCard(
+                    summary = sessionHeadline,
+                    cameraStatus = cameraStatus,
+                    currentLocalSessionId = currentLocalSessionId,
+                    localSuspicionScore = localSuspicionScore,
+                    prioritySummary = riskPrioritySummary,
+                    latestRiskEventTitle = latestRiskEventTitle,
+                    recentEventCount = recentRiskEvents.size,
+                    cameraIndicator = cameraIndicator,
+                    aiIndicator = aiIndicator,
+                    networkIndicator = networkIndicator,
+                    uploadIndicator = uploadIndicator,
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            text = "Live preview",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Front camera feed used for on-device AI, rolling clip capture, and event verification.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Ink70,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(previewHeight)
+                                .background(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(24.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                !cameraGranted -> {
+                                    PreviewPlaceholder(
+                                        title = "Camera access needed",
+                                        body = "Grant camera permission to turn the phone into the live driver preview surface.",
+                                    )
+                                }
+
+                                cameraError != null -> {
+                                    PreviewPlaceholder(
+                                        title = "Camera unavailable",
+                                        body = cameraError ?: "The device camera could not be opened.",
+                                    )
+                                }
+
+                                else -> {
+                                    CameraPreviewPane(
+                                        modifier = Modifier.fillMaxSize(),
+                                        controller = cameraController,
+                                        preferredLensFacing = CameraSelector.LENS_FACING_FRONT,
+                                        frameAnalyzer = faceAnalyzer,
+                                        onCameraReady = { label ->
+                                            cameraStatus = label
+                                            cameraError = null
+                                            cameraReady = true
+                                            cameraWarning = if (audioGranted) null else {
+                                                "Microphone permission is still missing for future recording."
+                                            }
+                                        },
+                                        onCameraError = { message ->
+                                            cameraError = message
+                                            cameraReady = false
+                                            cameraWarning = null
+                                            sessionRunning = false
+                                            currentBufferWindow = null
+                                            bufferStopJob?.cancel()
+                                            bufferStopJob = null
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                sessionNotices.forEach { notice ->
+                    SessionNoticeCard(notice = notice)
+                }
 
                 PermissionStatusCard(
                     cameraGranted = cameraGranted,
@@ -560,6 +841,13 @@ fun DriveSessionRoute() {
                             },
                         )
 
+                        RiskAlertsCard(
+                            activeAlerts = activeRiskAlerts,
+                            recentEvents = recentRiskEvents,
+                            localSuspicionScore = localSuspicionScore,
+                            prioritySummary = riskPrioritySummary,
+                        )
+
                         BufferStatusCard(
                             bufferStateLabel = bufferStateLabel,
                             bufferDetail = bufferDetail,
@@ -571,22 +859,6 @@ fun DriveSessionRoute() {
                             detail = recordingDetail,
                             clipName = latestClipName,
                             clipSizeBytes = latestClipSizeBytes,
-                        )
-
-                        FaceSignalsCard(
-                            snapshot = faceSignals,
-                            analyzerError = faceAnalyzerError,
-                        )
-
-                        RiskObjectsCard(
-                            objectSnapshot = objectSnapshot,
-                        )
-
-                        RiskAlertsCard(
-                            activeAlerts = activeRiskAlerts,
-                            recentEvents = recentRiskEvents,
-                            localSuspicionScore = localSuspicionScore,
-                            prioritySummary = riskPrioritySummary,
                         )
 
                         BackendUploadCard(
@@ -759,76 +1031,255 @@ fun DriveSessionRoute() {
                             recentClips = recentLocalClips,
                         )
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(previewHeight)
-                                .background(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(24.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when {
-                                !cameraGranted -> {
-                                    PreviewPlaceholder(
-                                        title = "Camera access needed",
-                                        body = "Grant camera permission to turn the phone into the live driver preview surface.",
-                                    )
-                                }
+                        FaceSignalsCard(
+                            snapshot = faceSignals,
+                            analyzerError = faceAnalyzerError,
+                        )
 
-                                cameraError != null -> {
-                                    PreviewPlaceholder(
-                                        title = "Camera unavailable",
-                                        body = cameraError ?: "The device camera could not be opened.",
-                                    )
-                                }
-
-                                else -> {
-                                    CameraPreviewPane(
-                                        modifier = Modifier.fillMaxSize(),
-                                        controller = cameraController,
-                                        preferredLensFacing = CameraSelector.LENS_FACING_FRONT,
-                                        frameAnalyzer = faceAnalyzer,
-                                        onCameraReady = { label ->
-                                            cameraStatus = label
-                                            cameraError = null
-                                            cameraReady = true
-                                            cameraWarning = if (audioGranted) null else {
-                                                "Microphone permission is still missing for future recording."
-                                            }
-                                        },
-                                        onCameraError = { message ->
-                                            cameraError = message
-                                            cameraReady = false
-                                            cameraWarning = null
-                                            sessionRunning = false
-                                            currentBufferWindow = null
-                                            bufferStopJob?.cancel()
-                                            bufferStopJob = null
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        if (cameraError != null) {
-                            Text(
-                                text = cameraError ?: "",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Copper60,
-                            )
-                        }
-                        if (cameraWarning != null) {
-                            Text(
-                                text = cameraWarning ?: "",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Ink70,
-                            )
-                        }
+                        RiskObjectsCard(
+                            objectSnapshot = objectSnapshot,
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+private enum class StatusTone {
+    Neutral,
+    Success,
+    Warning,
+    Critical,
+}
+
+private data class SessionStatusIndicator(
+    val label: String,
+    val value: String,
+    val detail: String,
+    val tone: StatusTone,
+)
+
+private data class SessionNotice(
+    val title: String,
+    val body: String,
+    val tone: StatusTone,
+)
+
+@Composable
+private fun SessionOverviewCard(
+    summary: String,
+    cameraStatus: String,
+    currentLocalSessionId: String?,
+    localSuspicionScore: Int,
+    prioritySummary: String,
+    latestRiskEventTitle: String?,
+    recentEventCount: Int,
+    cameraIndicator: SessionStatusIndicator,
+    aiIndicator: SessionStatusIndicator,
+    networkIndicator: SessionStatusIndicator,
+    uploadIndicator: SessionStatusIndicator,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Session overview",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = cameraStatus,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StatusIndicatorCard(
+                    indicator = cameraIndicator,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusIndicatorCard(
+                    indicator = aiIndicator,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StatusIndicatorCard(
+                    indicator = networkIndicator,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusIndicatorCard(
+                    indicator = uploadIndicator,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SummaryMetricCard(
+                    label = "Suspicion",
+                    value = "$localSuspicionScore / 100",
+                    modifier = Modifier.weight(1f),
+                )
+                SummaryMetricCard(
+                    label = "Recent events",
+                    value = recentEventCount.toString(),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = "Current focus: $prioritySummary",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "Local session: ${currentLocalSessionId?.take(8) ?: "Not started yet"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink70,
+            )
+            latestRiskEventTitle?.let { title ->
+                Text(
+                    text = "Latest trigger: $title",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink70,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusIndicatorCard(
+    indicator: SessionStatusIndicator,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = when (indicator.tone) {
+        StatusTone.Success -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)
+        StatusTone.Warning -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
+        StatusTone.Critical -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+        StatusTone.Neutral -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    }
+    val accentColor = when (indicator.tone) {
+        StatusTone.Success -> MaterialTheme.colorScheme.tertiary
+        StatusTone.Warning -> MaterialTheme.colorScheme.secondary
+        StatusTone.Critical -> Copper60
+        StatusTone.Neutral -> MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = indicator.label,
+                style = MaterialTheme.typography.labelLarge,
+                color = accentColor,
+            )
+            Text(
+                text = indicator.value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = indicator.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = Ink70,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Ink70,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionNoticeCard(
+    notice: SessionNotice,
+) {
+    val containerColor = when (notice.tone) {
+        StatusTone.Success -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)
+        StatusTone.Warning -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
+        StatusTone.Critical -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+        StatusTone.Neutral -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    }
+    val accentColor = when (notice.tone) {
+        StatusTone.Success -> MaterialTheme.colorScheme.tertiary
+        StatusTone.Warning -> MaterialTheme.colorScheme.secondary
+        StatusTone.Critical -> Copper60
+        StatusTone.Neutral -> MaterialTheme.colorScheme.primary
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = containerColor,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = notice.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor,
+            )
+            Text(
+                text = notice.body,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }
@@ -851,21 +1302,21 @@ private fun PermissionStatusCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Permissions",
+                text = "Access",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Camera: ${permissionLabel(cameraGranted)}",
+                text = "Camera access: ${permissionLabel(cameraGranted)}",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-                text = "Microphone: ${permissionLabel(audioGranted)}",
+                text = "Microphone access: ${permissionLabel(audioGranted)}",
                 style = MaterialTheme.typography.bodyLarge,
             )
             if (!cameraGranted || !audioGranted) {
                 Button(onClick = onRequestPermissions) {
-                    Text("Grant camera and audio access")
+                    Text("Grant access")
                 }
             }
         }
@@ -881,7 +1332,7 @@ private fun SessionHeader(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = if (sessionRunning) "Drive session live" else "Drive session ready",
+            text = if (sessionRunning) "Drive session live" else "Drive session controls",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
@@ -910,7 +1361,7 @@ private fun SessionControls(
             shape = RoundedCornerShape(16.dp),
             enabled = canStartSession && !sessionRunning,
         ) {
-            Text("Start session")
+            Text("Start demo session")
         }
         OutlinedButton(
             onClick = onStopSession,
@@ -1034,7 +1485,7 @@ private fun FaceSignalsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Local face signals",
+                text = "Face diagnostics",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1100,7 +1551,7 @@ private fun RiskObjectsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Local risk objects",
+                text = "Object detections",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1147,12 +1598,12 @@ private fun RiskAlertsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Local risk alerts",
+                text = "Local alerts",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Suspicion score: $localSuspicionScore | Priority: $prioritySummary",
+                text = "Suspicion score: $localSuspicionScore | Focus: $prioritySummary",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
             )
@@ -1178,7 +1629,7 @@ private fun RiskAlertsCard(
             }
             if (recentEvents.isNotEmpty()) {
                 Text(
-                    text = "Recent local events",
+                    text = "Recent confirmations",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                 )
@@ -1213,7 +1664,7 @@ private fun LocalQueueCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Local queue",
+                text = "Recent edge activity",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1259,6 +1710,13 @@ private fun LocalQueueSummaryCard(
     recentSessions: List<LocalDriveSessionEntity>,
     recentClips: List<LocalClipRecordEntity>,
 ) {
+    val pendingUploads = recentClips.count { clip ->
+        clip.uploadState in setOf("pending", "uploading", "sent", "processing")
+    }
+    val completedUploads = recentClips.count { clip ->
+        clip.uploadState == "completed" || clip.backendSessionId != null
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -1271,7 +1729,7 @@ private fun LocalQueueSummaryCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Local queue",
+                text = "Recent edge activity",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1281,7 +1739,12 @@ private fun LocalQueueSummaryCard(
                 color = Ink70,
             )
             Text(
-                text = "Saved sessions: ${recentSessions.size} | Saved clips: ${recentClips.size}",
+                text = "Saved sessions: ${recentSessions.size} | Useful clips: ${recentClips.size}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Pending upload: $pendingUploads | Dashboard ready: $completedUploads",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Ink70,
             )
@@ -1434,7 +1897,7 @@ private fun BackendUploadCard(
                     shape = RoundedCornerShape(16.dp),
                     enabled = canUpload && uploadStateLabel != "Uploading" && uploadStateLabel != "Creating job",
                 ) {
-                    Text("Send clip to backend")
+                    Text("Send latest clip")
                 }
                 OutlinedButton(
                     onClick = onRefreshJob,
@@ -1442,7 +1905,7 @@ private fun BackendUploadCard(
                     shape = RoundedCornerShape(16.dp),
                     enabled = jobId != null,
                 ) {
-                    Text("Refresh job")
+                    Text("Refresh backend")
                 }
             }
         }

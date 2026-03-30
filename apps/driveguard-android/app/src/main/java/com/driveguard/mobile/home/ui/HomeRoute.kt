@@ -18,6 +18,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -26,14 +28,17 @@ import com.driveguard.mobile.app.theme.Copper60
 import com.driveguard.mobile.app.theme.Ink70
 import com.driveguard.mobile.app.theme.Sand10
 import com.driveguard.mobile.app.theme.Sand20
+import com.driveguard.mobile.settings.data.BackendSettings
 import com.driveguard.mobile.settings.data.BackendSettingsRepository
 
 @Composable
 fun HomeRoute(
     repository: BackendSettingsRepository,
     onOpenDriveSession: () -> Unit,
+    onOpenRecentEvents: () -> Unit,
 ) {
-    val backendUrl = repository.rememberBackendUrl()
+    val settings by repository.settings.collectAsState(initial = BackendSettings())
+    val edgeDeviceLabel = settings.edgeDeviceId.ifBlank { "Generated on first backend sync" }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -51,26 +56,29 @@ fun HomeRoute(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = "DriveGuard-android",
+                text = "DriveGuard Android",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "This mobile client will become the edge capture surface for driver monitoring, local signal extraction, and event-triggered backend uploads.",
+                text = "Demo-ready edge capture app for driver monitoring. The phone now runs local face and object signals, raises useful alerts, preserves relevant clips, and hands sessions off to the backend dashboard.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Ink70,
             )
 
-            HomeHeroCard(backendUrl = backendUrl)
-
-            HomeStageCard(
-                title = "What this foundation already gives us",
-                body = "Navigation, configurable backend access, shared theme, and a clean Compose shell ready for camera, MediaPipe, LiteRT, and upload workflows.",
+            HomeHeroCard(
+                backendUrl = settings.backendUrl,
+                edgeDeviceLabel = edgeDeviceLabel,
             )
 
             HomeStageCard(
-                title = "Next technical milestones",
-                body = "1. Camera session\n2. Clip recording\n3. Backend upload\n4. Local face inference\n5. Event-triggered useful clips",
+                title = "Demo flow",
+                body = "1. Open Drive and start a session.\n2. Let the phone watch face + object risk cues locally.\n3. Keep only useful clips around suspicious moments.\n4. Review recent edge events on device or in the web dashboard after upload.",
+            )
+
+            HomeStageCard(
+                title = "What is live right now",
+                body = "Camera preview, MediaPipe face signals, LiteRT YOLOv8n object detection, local rule fusion, rolling clip buffer, Android edge payloads, and dashboard-visible mobile sessions.",
             )
 
             Row(
@@ -82,15 +90,14 @@ fun HomeRoute(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
                 ) {
-                    Text("Open drive session")
+                    Text("Open drive demo")
                 }
                 OutlinedButton(
-                    onClick = { },
+                    onClick = onOpenRecentEvents,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
-                    enabled = false,
                 ) {
-                    Text("Upload flow soon")
+                    Text("Recent events")
                 }
             }
         }
@@ -99,7 +106,10 @@ fun HomeRoute(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HomeHeroCard(backendUrl: String) {
+private fun HomeHeroCard(
+    backendUrl: String,
+    edgeDeviceLabel: String,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -112,21 +122,23 @@ private fun HomeHeroCard(backendUrl: String) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = "Stage 1 foundation",
+                text = "Edge pipeline ready",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "The Android shell is now oriented around one production path: local edge capture, then controlled delivery into the existing backend and web review stack.",
+                text = "This build is oriented around one demonstrable product path: detect locally on Android, keep only useful evidence, then sync structured edge context into the backend and dashboard.",
                 style = MaterialTheme.typography.bodyLarge,
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Pill(text = "Compose navigation")
-                Pill(text = "Backend URL settings")
-                Pill(text = "Ready for CameraX")
+                Pill(text = "Face signals")
+                Pill(text = "LiteRT YOLOv8n")
+                Pill(text = "Useful clips")
+                Pill(text = "Edge sessions")
+                Pill(text = "Dashboard handoff")
             }
             Text(
                 text = "Current backend target",
@@ -137,6 +149,11 @@ private fun HomeHeroCard(backendUrl: String) {
                 text = backendUrl,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Edge device id: $edgeDeviceLabel",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
             )
         }
     }
