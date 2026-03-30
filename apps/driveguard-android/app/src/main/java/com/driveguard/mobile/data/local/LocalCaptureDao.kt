@@ -14,6 +14,9 @@ interface LocalCaptureDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertClip(clip: LocalClipRecordEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRiskEvent(event: LocalRiskEventEntity)
+
     @Query(
         """
         UPDATE local_drive_sessions
@@ -70,6 +73,15 @@ interface LocalCaptureDao {
 
     @Query(
         """
+        SELECT * FROM local_risk_events
+        ORDER BY triggeredAtEpochMs DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentRiskEvents(limit: Int = 8): Flow<List<LocalRiskEventEntity>>
+
+    @Query(
+        """
         SELECT * FROM local_clip_records
         WHERE uploadState IN ('pending', 'failed')
         ORDER BY createdAtEpochMs ASC
@@ -77,4 +89,22 @@ interface LocalCaptureDao {
         """,
     )
     suspend fun listPendingClips(limit: Int = 10): List<LocalClipRecordEntity>
+
+    @Query(
+        """
+        UPDATE local_risk_events
+        SET status = :status,
+            clipRecordId = :clipRecordId,
+            detail = :detail,
+            updatedAtEpochMs = :updatedAtEpochMs
+        WHERE id = :eventId
+        """,
+    )
+    suspend fun updateRiskEvent(
+        eventId: String,
+        status: String,
+        clipRecordId: Long?,
+        detail: String,
+        updatedAtEpochMs: Long,
+    )
 }

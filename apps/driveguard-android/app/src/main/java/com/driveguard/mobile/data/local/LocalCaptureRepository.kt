@@ -14,6 +14,7 @@ class LocalCaptureRepository(
 ) {
     val recentSessions: Flow<List<LocalDriveSessionEntity>> = dao.observeRecentSessions()
     val recentClips: Flow<List<LocalClipRecordEntity>> = dao.observeRecentClips()
+    val recentRiskEvents: Flow<List<LocalRiskEventEntity>> = dao.observeRecentRiskEvents()
 
     suspend fun listPendingClips(limit: Int = 10): List<LocalClipRecordEntity> = dao.listPendingClips(limit)
 
@@ -50,6 +51,11 @@ class LocalCaptureRepository(
         clipFile: File,
         sizeBytes: Long,
         sourceOrigin: String = "android_upload",
+        triggerEventId: String? = null,
+        triggerEventType: String? = null,
+        captureStrategy: String = "manual_capture",
+        captureStartedAtEpochMs: Long? = null,
+        captureEndedAtEpochMs: Long? = null,
     ): Long {
         val now = System.currentTimeMillis()
         return dao.insertClip(
@@ -62,6 +68,11 @@ class LocalCaptureRepository(
                 localState = "finalized",
                 uploadState = "pending",
                 sourceOrigin = sourceOrigin,
+                triggerEventId = triggerEventId,
+                triggerEventType = triggerEventType,
+                captureStrategy = captureStrategy,
+                captureStartedAtEpochMs = captureStartedAtEpochMs,
+                captureEndedAtEpochMs = captureEndedAtEpochMs,
                 uploadedVideoId = null,
                 backendJobId = null,
                 backendSessionId = null,
@@ -132,6 +143,60 @@ class LocalCaptureRepository(
         )
     }
 
+    suspend fun saveRiskEvent(
+        sessionId: String?,
+        eventId: String,
+        eventType: String,
+        title: String,
+        detail: String,
+        severity: String,
+        triggeredAtEpochMs: Long,
+    ) {
+        val now = System.currentTimeMillis()
+        dao.insertRiskEvent(
+            LocalRiskEventEntity(
+                id = eventId,
+                sessionId = sessionId,
+                eventType = eventType,
+                title = title,
+                detail = detail,
+                severity = severity,
+                status = "triggered",
+                clipRecordId = null,
+                triggeredAtEpochMs = triggeredAtEpochMs,
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+            ),
+        )
+    }
+
+    suspend fun markRiskEventClipCaptured(
+        eventId: String,
+        clipRecordId: Long,
+        detail: String,
+    ) {
+        dao.updateRiskEvent(
+            eventId = eventId,
+            status = "clip_ready",
+            clipRecordId = clipRecordId,
+            detail = detail,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+    }
+
+    suspend fun markRiskEventCaptureFailed(
+        eventId: String,
+        detail: String,
+    ) {
+        dao.updateRiskEvent(
+            eventId = eventId,
+            status = "capture_failed",
+            clipRecordId = null,
+            detail = detail,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+    }
+
     @Composable
     fun rememberRecentSessions(): List<LocalDriveSessionEntity> {
         return recentSessions.collectAsState(initial = emptyList()).value
@@ -140,6 +205,11 @@ class LocalCaptureRepository(
     @Composable
     fun rememberRecentClips(): List<LocalClipRecordEntity> {
         return recentClips.collectAsState(initial = emptyList()).value
+    }
+
+    @Composable
+    fun rememberRecentRiskEvents(): List<LocalRiskEventEntity> {
+        return recentRiskEvents.collectAsState(initial = emptyList()).value
     }
 
     private suspend fun updateClipState(

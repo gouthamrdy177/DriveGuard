@@ -47,6 +47,7 @@ class DriveSessionCameraController {
     fun startRecording(
         context: Context,
         audioEnabled: Boolean,
+        outputFile: File? = null,
         onStateChanged: (LocalRecordingState) -> Unit,
     ) {
         val capture = videoCapture
@@ -61,7 +62,7 @@ class DriveSessionCameraController {
         }
 
         val outputDirectory = File(context.cacheDir, "driveguard-clips").apply { mkdirs() }
-        val clipFile = File(outputDirectory, buildClipFileName())
+        val clipFile = outputFile ?: File(outputDirectory, buildClipFileName())
         val fileOutputOptions = FileOutputOptions.Builder(clipFile).build()
 
         val pendingRecording = capture.output

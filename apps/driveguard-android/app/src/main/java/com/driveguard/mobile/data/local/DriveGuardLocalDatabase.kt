@@ -9,8 +9,9 @@ import androidx.room.RoomDatabase
     entities = [
         LocalDriveSessionEntity::class,
         LocalClipRecordEntity::class,
+        LocalRiskEventEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class DriveGuardLocalDatabase : RoomDatabase() {

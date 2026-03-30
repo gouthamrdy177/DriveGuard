@@ -55,15 +55,20 @@ import com.driveguard.mobile.camera.LocalRecordingState
 import com.driveguard.mobile.data.local.LocalCaptureRepository
 import com.driveguard.mobile.data.local.LocalClipRecordEntity
 import com.driveguard.mobile.data.local.LocalDriveSessionEntity
+import com.driveguard.mobile.data.local.LocalRiskEventEntity
 import com.driveguard.mobile.data.remote.AnalysisJobPayload
 import com.driveguard.mobile.data.remote.DriveGuardBackendClient
 import com.driveguard.mobile.inference.face.FaceLandmarkerAnalyzer
 import com.driveguard.mobile.inference.face.FaceSignalSnapshot
+import com.driveguard.mobile.drive.session.risk.RiskAlertState
+import com.driveguard.mobile.drive.session.risk.RiskEventTrigger
+import com.driveguard.mobile.drive.session.risk.RiskRuleEngine
 import com.driveguard.mobile.settings.data.BackendSettingsRepository
 import com.driveguard.mobile.workers.PendingClipUploadWorker
 import java.io.File
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,21 +83,21 @@ fun DriveSessionRoute() {
     val backendUrl = backendSettingsRepository.rememberBackendUrl()
     val recentLocalSessions = localCaptureRepository.rememberRecentSessions()
     val recentLocalClips = localCaptureRepository.rememberRecentClips()
+    val recentRiskEvents = localCaptureRepository.rememberRecentRiskEvents()
     val backendClient = remember { DriveGuardBackendClient() }
+    val riskRuleEngine = remember { RiskRuleEngine() }
     val coroutineScope = rememberCoroutineScope()
     var faceSignals by remember { mutableStateOf(FaceSignalSnapshot()) }
     var faceAnalyzerError by remember { mutableStateOf<String?>(null) }
-    val faceAnalyzer = remember(context) {
-        FaceLandmarkerAnalyzer(
-            context = context,
-            onSignalsReady = { snapshot ->
-                faceSignals = snapshot
-            },
-            onError = { message ->
-                faceAnalyzerError = message
-            },
-        )
+    var activeRiskAlerts by remember { mutableStateOf<List<RiskAlertState>>(emptyList()) }
+    var bufferStateLabel by rememberSaveable { mutableStateOf("Idle") }
+    var bufferDetail by rememberSaveable {
+        mutableStateOf("Start a drive session to arm the rolling pre-trigger capture buffer.")
     }
+    var latestRiskEventTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var currentBufferWindow by remember { mutableStateOf<RollingCaptureWindow?>(null) }
+    var bufferStopJob by remember { mutableStateOf<Job?>(null) }
+    var cameraReady by remember { mutableStateOf(false) }
 
     var cameraGranted by remember { mutableStateOf(context.hasPermission(Manifest.permission.CAMERA)) }
     var audioGranted by remember { mutableStateOf(context.hasPermission(Manifest.permission.RECORD_AUDIO)) }
@@ -103,12 +108,16 @@ fun DriveSessionRoute() {
     var latestClipName by rememberSaveable { mutableStateOf<String?>(null) }
     var latestClipPath by rememberSaveable { mutableStateOf<String?>(null) }
     var latestClipSizeBytes by rememberSaveable { mutableStateOf<Long?>(null) }
-    var recordingStateLabel by rememberSaveable { mutableStateOf("Ready") }
-    var recordingDetail by rememberSaveable { mutableStateOf("No local clip captured yet.") }
+    var recordingStateLabel by rememberSaveable { mutableStateOf("Buffer idle") }
+    var recordingDetail by rememberSaveable {
+        mutableStateOf("Useful clips are created automatically when a local alert is confirmed.")
+    }
     var currentLocalSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeLocalClipRecordId by rememberSaveable { mutableStateOf<Long?>(null) }
     var uploadStateLabel by rememberSaveable { mutableStateOf("Idle") }
-    var uploadDetail by rememberSaveable { mutableStateOf("Record a local clip, then send it into the existing backend workflow.") }
+    var uploadDetail by rememberSaveable {
+        mutableStateOf("Only event-triggered clips are kept locally and sent into the backend workflow.")
+    }
     var uploadProgressPercent by rememberSaveable { mutableStateOf(0) }
     var uploadedVideoId by rememberSaveable { mutableStateOf<String?>(null) }
     var createdJobId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -117,6 +126,185 @@ fun DriveSessionRoute() {
     var backendJobProgressPercent by rememberSaveable { mutableStateOf(0) }
     var backendJobMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var backendSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val faceAnalyzer = remember(context) {
+        FaceLandmarkerAnalyzer(
+            context = context,
+            onSignalsReady = { snapshot ->
+                faceSignals = snapshot
+                faceAnalyzerError = null
+                if (!sessionRunning) {
+                    activeRiskAlerts = emptyList()
+                    riskRuleEngine.reset()
+                } else {
+                    val evaluation = riskRuleEngine.evaluate(snapshot)
+                    activeRiskAlerts = evaluation.activeAlerts
+                    evaluation.newEvents.forEach { event ->
+                        latestRiskEventTitle = event.title
+                        uploadStateLabel = "Useful clip pending"
+                        uploadDetail = "${event.title} fired locally. Preserving a useful clip around the event."
+                        coroutineScope.launch {
+                            localCaptureRepository.saveRiskEvent(
+                                sessionId = currentLocalSessionId,
+                                eventId = event.id,
+                                eventType = event.type.wireName,
+                                title = event.title,
+                                detail = event.detail,
+                                severity = event.severityLabel,
+                                triggeredAtEpochMs = event.triggeredAtEpochMs,
+                            )
+                        }
+
+                        val activeWindow = currentBufferWindow
+                        if (activeWindow == null) {
+                            startRollingCaptureWindow(
+                                context = context,
+                                cameraController = cameraController,
+                                audioGranted = audioGranted,
+                                triggerEvent = event,
+                                currentWindowProvider = { currentBufferWindow },
+                                onWindowUpdated = { window -> currentBufferWindow = window },
+                                onStopJobUpdated = { job -> bufferStopJob = job },
+                                coroutineScope = coroutineScope,
+                                onBufferState = { label, detail ->
+                                    bufferStateLabel = label
+                                    bufferDetail = detail
+                                },
+                                onRecordingState = { label, detail ->
+                                    recordingStateLabel = label
+                                    recordingDetail = detail
+                                },
+                                onClipFinalized = { file, sizeBytes, captureWindow ->
+                                    latestClipName = file.name
+                                    latestClipPath = file.absolutePath
+                                    latestClipSizeBytes = sizeBytes
+                                    uploadStateLabel = "Useful clip ready"
+                                    uploadDetail = "An event-triggered clip is ready and queued for backend handoff."
+                                    coroutineScope.launch {
+                                        val clipId = localCaptureRepository.saveFinalizedClip(
+                                            sessionId = currentLocalSessionId,
+                                            backendUrl = backendUrl,
+                                            clipFile = file,
+                                            sizeBytes = sizeBytes,
+                                            sourceOrigin = "android_event_buffer",
+                                            triggerEventId = captureWindow.triggerEventId,
+                                            triggerEventType = captureWindow.triggerEventType,
+                                            captureStrategy = captureWindow.captureStrategy,
+                                            captureStartedAtEpochMs = captureWindow.startedAtEpochMs,
+                                            captureEndedAtEpochMs = System.currentTimeMillis(),
+                                        )
+                                        activeLocalClipRecordId = clipId
+                                        captureWindow.triggerEventId?.let { eventId ->
+                                            localCaptureRepository.markRiskEventClipCaptured(
+                                                eventId = eventId,
+                                                clipRecordId = clipId,
+                                                detail = "Useful clip ${file.name} captured from the rolling buffer.",
+                                            )
+                                        }
+                                        PendingClipUploadWorker.enqueue(context)
+                                    }
+                                },
+                                onEventCaptureFailed = { eventId, message ->
+                                    coroutineScope.launch {
+                                        localCaptureRepository.markRiskEventCaptureFailed(
+                                            eventId = eventId,
+                                            detail = message,
+                                        )
+                                    }
+                                },
+                            )
+                        } else if (!activeWindow.keepClip) {
+                            currentBufferWindow = activeWindow.withTrigger(event)
+                            bufferStateLabel = "Event locked"
+                            bufferDetail = "Buffer window locked by ${event.title.lowercase()}. Capturing post-trigger footage now."
+                            recordingStateLabel = "Capturing alert clip"
+                            recordingDetail = "Preserving a useful clip with pre-trigger context for ${event.title.lowercase()}."
+
+                            val elapsedMs = (event.triggeredAtEpochMs - activeWindow.startedAtEpochMs).coerceAtLeast(0L)
+                            val stopDelayMs = max(
+                                POST_TRIGGER_CAPTURE_MS,
+                                MIN_USEFUL_CLIP_DURATION_MS - elapsedMs,
+                            )
+                            bufferStopJob?.cancel()
+                            bufferStopJob = coroutineScope.launch {
+                                delay(stopDelayMs)
+                                cameraController.stopRecording()
+                            }
+                        } else {
+                            bufferDetail = "Another local alert fired while the current useful clip was already being preserved."
+                        }
+                    }
+                }
+            },
+            onError = { message ->
+                faceAnalyzerError = message
+            },
+        )
+    }
+
+    LaunchedEffect(sessionRunning, cameraReady, cameraError, currentBufferWindow) {
+        if (!sessionRunning) {
+            return@LaunchedEffect
+        }
+
+        if (cameraReady && cameraError == null && currentBufferWindow == null && !cameraController.isRecording()) {
+            startRollingCaptureWindow(
+                context = context,
+                cameraController = cameraController,
+                audioGranted = audioGranted,
+                triggerEvent = null,
+                currentWindowProvider = { currentBufferWindow },
+                onWindowUpdated = { window -> currentBufferWindow = window },
+                onStopJobUpdated = { job -> bufferStopJob = job },
+                coroutineScope = coroutineScope,
+                onBufferState = { label, detail ->
+                    bufferStateLabel = label
+                    bufferDetail = detail
+                },
+                onRecordingState = { label, detail ->
+                    recordingStateLabel = label
+                    recordingDetail = detail
+                },
+                onClipFinalized = { file, sizeBytes, captureWindow ->
+                    latestClipName = file.name
+                    latestClipPath = file.absolutePath
+                    latestClipSizeBytes = sizeBytes
+                    uploadStateLabel = "Useful clip ready"
+                    uploadDetail = "An event-triggered clip is ready and queued for backend handoff."
+                    coroutineScope.launch {
+                        val clipId = localCaptureRepository.saveFinalizedClip(
+                            sessionId = currentLocalSessionId,
+                            backendUrl = backendUrl,
+                            clipFile = file,
+                            sizeBytes = sizeBytes,
+                            sourceOrigin = "android_event_buffer",
+                            triggerEventId = captureWindow.triggerEventId,
+                            triggerEventType = captureWindow.triggerEventType,
+                            captureStrategy = captureWindow.captureStrategy,
+                            captureStartedAtEpochMs = captureWindow.startedAtEpochMs,
+                            captureEndedAtEpochMs = System.currentTimeMillis(),
+                        )
+                        activeLocalClipRecordId = clipId
+                        captureWindow.triggerEventId?.let { eventId ->
+                            localCaptureRepository.markRiskEventClipCaptured(
+                                eventId = eventId,
+                                clipRecordId = clipId,
+                                detail = "Useful clip ${file.name} captured from the rolling buffer.",
+                            )
+                        }
+                        PendingClipUploadWorker.enqueue(context)
+                    }
+                },
+                onEventCaptureFailed = { eventId, message ->
+                    coroutineScope.launch {
+                        localCaptureRepository.markRiskEventCaptureFailed(
+                            eventId = eventId,
+                            detail = message,
+                        )
+                    }
+                },
+            )
+        }
+    }
 
     LaunchedEffect(createdJobId, backendUrl) {
         val jobId = createdJobId ?: return@LaunchedEffect
@@ -264,7 +452,7 @@ fun DriveSessionRoute() {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Use the front camera as the live cabin preview surface before we add recording and local inference.",
+                    text = "The phone now watches local face signals, raises local risk alerts, and only keeps useful clips around triggered events.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = Ink70,
                 )
@@ -304,13 +492,30 @@ fun DriveSessionRoute() {
                             onStartSession = {
                                 sessionRunning = true
                                 cameraStatus = "Live drive session is active."
+                                bufferStateLabel = "Arming"
+                                bufferDetail = "Preparing the rolling pre-trigger buffer for useful clip capture."
+                                recordingStateLabel = "Buffer arming"
+                                recordingDetail = "Waiting for the camera pipeline to arm the rolling buffer."
+                                latestRiskEventTitle = null
+                                riskRuleEngine.reset()
+                                activeRiskAlerts = emptyList()
                                 coroutineScope.launch {
                                     currentLocalSessionId = localCaptureRepository.startSession(backendUrl)
                                 }
                             },
                             onStopSession = {
                                 sessionRunning = false
+                                bufferStopJob?.cancel()
+                                bufferStopJob = null
                                 cameraController.stopRecording()
+                                currentBufferWindow = null
+                                cameraReady = false
+                                riskRuleEngine.reset()
+                                activeRiskAlerts = emptyList()
+                                bufferStateLabel = "Idle"
+                                bufferDetail = "Drive session stopped. No rolling buffer is active."
+                                recordingStateLabel = "Buffer idle"
+                                recordingDetail = "Useful clips are created automatically when a local alert is confirmed."
                                 cameraStatus = if (cameraGranted) {
                                     "Camera preview is armed and waiting for the next session."
                                 } else {
@@ -325,59 +530,10 @@ fun DriveSessionRoute() {
                             },
                         )
 
-                        RecordingControls(
-                            sessionRunning = sessionRunning,
-                            recordingStateLabel = recordingStateLabel,
-                            canRecord = cameraGranted && cameraError == null && sessionRunning,
-                            onStartRecording = {
-                                cameraController.startRecording(
-                                    context = context,
-                                    audioEnabled = audioGranted,
-                                ) { state ->
-                                    when (state) {
-                                        is LocalRecordingState.Ready -> {
-                                            recordingStateLabel = "Ready"
-                                            recordingDetail = "Camera is armed for local clip capture."
-                                        }
-
-                                        is LocalRecordingState.Recording -> {
-                                            latestClipName = state.file.name
-                                            latestClipPath = state.file.absolutePath
-                                            latestClipSizeBytes = null
-                                            recordingStateLabel = "Recording"
-                                            recordingDetail = "Recording local clip into temporary storage."
-                                        }
-
-                                        is LocalRecordingState.Finalized -> {
-                                            latestClipName = state.file.name
-                                            latestClipPath = state.file.absolutePath
-                                            latestClipSizeBytes = state.bytes
-                                            recordingStateLabel = "Finalized"
-                                            recordingDetail = "Local clip saved in the app cache and ready for the next workflow."
-                                            uploadStateLabel = "Ready to send"
-                                            uploadDetail = "Clip finalized locally. Send it to the backend to create an analysis job."
-                                            uploadProgressPercent = 0
-                                            coroutineScope.launch {
-                                                activeLocalClipRecordId = localCaptureRepository.saveFinalizedClip(
-                                                    sessionId = currentLocalSessionId,
-                                                    backendUrl = backendUrl,
-                                                    clipFile = state.file,
-                                                    sizeBytes = state.bytes,
-                                                )
-                                                PendingClipUploadWorker.enqueue(context)
-                                            }
-                                        }
-
-                                        is LocalRecordingState.Error -> {
-                                            recordingStateLabel = "Error"
-                                            recordingDetail = state.message
-                                        }
-                                    }
-                                }
-                            },
-                            onStopRecording = {
-                                cameraController.stopRecording()
-                            },
+                        BufferStatusCard(
+                            bufferStateLabel = bufferStateLabel,
+                            bufferDetail = bufferDetail,
+                            latestRiskEventTitle = latestRiskEventTitle,
                         )
 
                         RecordingStatusCard(
@@ -390,6 +546,11 @@ fun DriveSessionRoute() {
                         FaceSignalsCard(
                             snapshot = faceSignals,
                             analyzerError = faceAnalyzerError,
+                        )
+
+                        RiskAlertsCard(
+                            activeAlerts = activeRiskAlerts,
+                            recentEvents = recentRiskEvents,
                         )
 
                         BackendUploadCard(
@@ -537,7 +698,7 @@ fun DriveSessionRoute() {
                             },
                         )
 
-                        LocalQueueCard(
+                        LocalQueueSummaryCard(
                             currentLocalSessionId = currentLocalSessionId,
                             recentSessions = recentLocalSessions,
                             recentClips = recentLocalClips,
@@ -577,14 +738,19 @@ fun DriveSessionRoute() {
                                         onCameraReady = { label ->
                                             cameraStatus = label
                                             cameraError = null
+                                            cameraReady = true
                                             cameraWarning = if (audioGranted) null else {
                                                 "Microphone permission is still missing for future recording."
                                             }
                                         },
                                         onCameraError = { message ->
                                             cameraError = message
+                                            cameraReady = false
                                             cameraWarning = null
                                             sessionRunning = false
+                                            currentBufferWindow = null
+                                            bufferStopJob?.cancel()
+                                            bufferStopJob = null
                                         },
                                     )
                                 }
@@ -754,34 +920,44 @@ private fun RecordingStatusCard(
 }
 
 @Composable
-private fun RecordingControls(
-    sessionRunning: Boolean,
-    recordingStateLabel: String,
-    canRecord: Boolean,
-    onStartRecording: () -> Unit,
-    onStopRecording: () -> Unit,
+private fun BufferStatusCard(
+    bufferStateLabel: String,
+    bufferDetail: String,
+    latestRiskEventTitle: String?,
 ) {
-    val isRecording = recordingStateLabel == "Recording"
-
-    Row(
+    Card(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
     ) {
-        Button(
-            onClick = onStartRecording,
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(16.dp),
-            enabled = canRecord && !isRecording,
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Start clip")
-        }
-        OutlinedButton(
-            onClick = onStopRecording,
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(16.dp),
-            enabled = sessionRunning && isRecording,
-        ) {
-            Text("Stop clip")
+            Text(
+                text = "Rolling clip buffer",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "State: $bufferStateLabel",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = bufferDetail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            if (latestRiskEventTitle != null) {
+                Text(
+                    text = "Latest trigger: $latestRiskEventTitle",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            }
         }
     }
 }
@@ -844,6 +1020,66 @@ private fun FaceSignalsCard(
 }
 
 @Composable
+private fun RiskAlertsCard(
+    activeAlerts: List<RiskAlertState>,
+    recentEvents: List<LocalRiskEventEntity>,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Local risk alerts",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (activeAlerts.isEmpty()) {
+                Text(
+                    text = "No confirmed local alert is active right now.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            } else {
+                activeAlerts.forEach { alert ->
+                    Text(
+                        text = "${alert.title} (${alert.severityLabel})",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = alert.detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink70,
+                    )
+                }
+            }
+            if (recentEvents.isNotEmpty()) {
+                Text(
+                    text = "Recent local events",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                recentEvents.take(4).forEach { event ->
+                    val clipLabel = if (event.clipRecordId != null) "clip linked" else event.status
+                    Text(
+                        text = "${event.title} | $clipLabel",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink70,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LocalQueueCard(
     currentLocalSessionId: String?,
     recentSessions: List<LocalDriveSessionEntity>,
@@ -885,6 +1121,65 @@ private fun LocalQueueCard(
                 recentClips.take(4).forEach { clip ->
                     Text(
                         text = "${clip.fileName}  •  ${clip.uploadState}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink70,
+                    )
+                    if (!clip.backendMessage.isNullOrBlank()) {
+                        Text(
+                            text = clip.backendMessage ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Ink70,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalQueueSummaryCard(
+    currentLocalSessionId: String?,
+    recentSessions: List<LocalDriveSessionEntity>,
+    recentClips: List<LocalClipRecordEntity>,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Local queue",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Current session: ${currentLocalSessionId ?: "No active local session"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Saved sessions: ${recentSessions.size} | Saved clips: ${recentClips.size}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            if (recentClips.isEmpty()) {
+                Text(
+                    text = "No local clips stored yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            } else {
+                recentClips.take(4).forEach { clip ->
+                    val clipTrigger = clip.triggerEventType ?: clip.captureStrategy
+                    Text(
+                        text = "${clip.fileName} | ${clipTrigger} | ${clip.uploadState}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Ink70,
                     )
@@ -1061,6 +1356,117 @@ private fun PreviewPlaceholder(
     }
 }
 
+private fun startRollingCaptureWindow(
+    context: android.content.Context,
+    cameraController: DriveSessionCameraController,
+    audioGranted: Boolean,
+    triggerEvent: RiskEventTrigger?,
+    currentWindowProvider: () -> RollingCaptureWindow?,
+    onWindowUpdated: (RollingCaptureWindow?) -> Unit,
+    onStopJobUpdated: (Job?) -> Unit,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    onBufferState: (String, String) -> Unit,
+    onRecordingState: (String, String) -> Unit,
+    onClipFinalized: (File, Long, RollingCaptureWindow) -> Unit,
+    onEventCaptureFailed: (String, String) -> Unit,
+) {
+    if (cameraController.isRecording()) {
+        return
+    }
+
+    val clipFile = buildBufferedClipFile(context)
+    val captureWindow = RollingCaptureWindow(
+        file = clipFile,
+        startedAtEpochMs = System.currentTimeMillis(),
+        triggerEventId = triggerEvent?.id,
+        triggerEventType = triggerEvent?.type?.wireName,
+        keepClip = triggerEvent != null,
+    )
+    onWindowUpdated(captureWindow)
+
+    val bufferLabel = if (triggerEvent == null) "Rolling buffer active" else "Event capture active"
+    val bufferDetail = if (triggerEvent == null) {
+        "Capturing a short rolling window that will be discarded unless a local alert fires."
+    } else {
+        "A local alert fired before the rolling buffer was active. Capturing the post-trigger clip now."
+    }
+    onBufferState(bufferLabel, bufferDetail)
+
+    val recordingLabel = if (triggerEvent == null) "Buffering" else "Capturing alert clip"
+    val recordingDetail = if (triggerEvent == null) {
+        "Rolling pre-trigger video is active and rotating automatically."
+    } else {
+        "Recording a useful clip directly from the local alert trigger."
+    }
+    onRecordingState(recordingLabel, recordingDetail)
+
+    cameraController.startRecording(
+        context = context,
+        audioEnabled = audioGranted,
+        outputFile = clipFile,
+    ) { state ->
+        when (state) {
+            is LocalRecordingState.Ready -> {
+                onRecordingState("Buffer ready", "Camera is armed for rolling buffer capture.")
+            }
+
+            is LocalRecordingState.Recording -> {
+                onRecordingState(recordingLabel, recordingDetail)
+            }
+
+            is LocalRecordingState.Finalized -> {
+                onStopJobUpdated(null)
+                val finalizedWindow = currentWindowProvider() ?: captureWindow
+                onWindowUpdated(null)
+                if (!finalizedWindow.keepClip) {
+                    state.file.delete()
+                    onBufferState(
+                        "Rotating",
+                        "An untriggered rolling window was discarded to keep storage usage low.",
+                    )
+                    onRecordingState(
+                        "Buffering",
+                        "Waiting for the next rolling window to arm automatically.",
+                    )
+                    return@startRecording
+                }
+
+                onBufferState(
+                    "Useful clip ready",
+                    "A useful clip was extracted from the rolling buffer and linked to its local alert.",
+                )
+                onRecordingState(
+                    "Finalized",
+                    "Useful event clip saved locally and ready for backend handoff.",
+                )
+                onClipFinalized(state.file, state.bytes, finalizedWindow)
+            }
+
+            is LocalRecordingState.Error -> {
+                onStopJobUpdated(null)
+                val failedWindow = currentWindowProvider() ?: captureWindow
+                onWindowUpdated(null)
+                onBufferState("Error", state.message)
+                onRecordingState("Error", state.message)
+                failedWindow.triggerEventId?.let { eventId ->
+                    onEventCaptureFailed(eventId, state.message)
+                }
+            }
+        }
+    }
+
+    val stopDelayMs = if (triggerEvent == null) {
+        ROLLING_BUFFER_WINDOW_MS
+    } else {
+        POST_TRIGGER_CAPTURE_MS
+    }
+    val stopJob = coroutineScope.launch {
+        delay(stopDelayMs)
+        cameraController.stopRecording()
+    }
+    onStopJobUpdated(stopJob)
+}
+
 private fun permissionLabel(granted: Boolean): String {
     return if (granted) "Granted" else "Missing"
 }
@@ -1090,4 +1496,31 @@ private fun applyJobSnapshot(
     onSessionId(snapshot.sessionIds.firstOrNull())
 }
 
+private fun buildBufferedClipFile(context: android.content.Context): File {
+    val outputDirectory = File(context.cacheDir, "driveguard-clips").apply { mkdirs() }
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US)
+        .format(java.util.Date())
+    return File(outputDirectory, "driveguard_event_$stamp.mp4")
+}
+
+private data class RollingCaptureWindow(
+    val file: File,
+    val startedAtEpochMs: Long,
+    val triggerEventId: String?,
+    val triggerEventType: String?,
+    val keepClip: Boolean,
+    val captureStrategy: String = "rolling_event_buffer_v1",
+) {
+    fun withTrigger(triggerEvent: RiskEventTrigger): RollingCaptureWindow {
+        return copy(
+            triggerEventId = triggerEvent.id,
+            triggerEventType = triggerEvent.type.wireName,
+            keepClip = true,
+        )
+    }
+}
+
 private val TERMINAL_JOB_STATUSES = setOf("completed", "failed", "canceled")
+private const val ROLLING_BUFFER_WINDOW_MS = 12_000L
+private const val POST_TRIGGER_CAPTURE_MS = 6_000L
+private const val MIN_USEFUL_CLIP_DURATION_MS = 8_000L
