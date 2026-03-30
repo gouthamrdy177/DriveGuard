@@ -52,9 +52,15 @@ import com.driveguard.mobile.app.theme.Sand20
 import com.driveguard.mobile.camera.CameraPreviewPane
 import com.driveguard.mobile.camera.DriveSessionCameraController
 import com.driveguard.mobile.camera.LocalRecordingState
+import com.driveguard.mobile.data.local.LocalCaptureRepository
+import com.driveguard.mobile.data.local.LocalClipRecordEntity
+import com.driveguard.mobile.data.local.LocalDriveSessionEntity
 import com.driveguard.mobile.data.remote.AnalysisJobPayload
 import com.driveguard.mobile.data.remote.DriveGuardBackendClient
+import com.driveguard.mobile.inference.face.FaceLandmarkerAnalyzer
+import com.driveguard.mobile.inference.face.FaceSignalSnapshot
 import com.driveguard.mobile.settings.data.BackendSettingsRepository
+import com.driveguard.mobile.workers.PendingClipUploadWorker
 import java.io.File
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
@@ -68,9 +74,25 @@ fun DriveSessionRoute() {
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraController = remember { DriveSessionCameraController() }
     val backendSettingsRepository = BackendSettingsRepository.fromCurrentContext()
+    val localCaptureRepository = LocalCaptureRepository.fromCurrentContext()
     val backendUrl = backendSettingsRepository.rememberBackendUrl()
+    val recentLocalSessions = localCaptureRepository.rememberRecentSessions()
+    val recentLocalClips = localCaptureRepository.rememberRecentClips()
     val backendClient = remember { DriveGuardBackendClient() }
     val coroutineScope = rememberCoroutineScope()
+    var faceSignals by remember { mutableStateOf(FaceSignalSnapshot()) }
+    var faceAnalyzerError by remember { mutableStateOf<String?>(null) }
+    val faceAnalyzer = remember(context) {
+        FaceLandmarkerAnalyzer(
+            context = context,
+            onSignalsReady = { snapshot ->
+                faceSignals = snapshot
+            },
+            onError = { message ->
+                faceAnalyzerError = message
+            },
+        )
+    }
 
     var cameraGranted by remember { mutableStateOf(context.hasPermission(Manifest.permission.CAMERA)) }
     var audioGranted by remember { mutableStateOf(context.hasPermission(Manifest.permission.RECORD_AUDIO)) }
@@ -83,6 +105,8 @@ fun DriveSessionRoute() {
     var latestClipSizeBytes by rememberSaveable { mutableStateOf<Long?>(null) }
     var recordingStateLabel by rememberSaveable { mutableStateOf("Ready") }
     var recordingDetail by rememberSaveable { mutableStateOf("No local clip captured yet.") }
+    var currentLocalSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeLocalClipRecordId by rememberSaveable { mutableStateOf<Long?>(null) }
     var uploadStateLabel by rememberSaveable { mutableStateOf("Idle") }
     var uploadDetail by rememberSaveable { mutableStateOf("Record a local clip, then send it into the existing backend workflow.") }
     var uploadProgressPercent by rememberSaveable { mutableStateOf(0) }
@@ -107,6 +131,12 @@ fun DriveSessionRoute() {
             if (snapshotResult.isFailure) {
                 val error = snapshotResult.exceptionOrNull()
                 backendJobMessage = error?.message ?: "Could not refresh backend job status."
+                activeLocalClipRecordId?.let { clipId ->
+                    localCaptureRepository.markClipFailed(
+                        clipId = clipId,
+                        backendMessage = backendJobMessage ?: "Could not refresh backend job status.",
+                    )
+                }
                 break
             }
             val snapshot = snapshotResult.getOrThrow()
@@ -137,7 +167,26 @@ fun DriveSessionRoute() {
                 } else {
                     snapshot.errorMessage ?: snapshot.progressMessage ?: "Backend job finished with status ${snapshot.status}."
                 }
+                activeLocalClipRecordId?.let { clipId ->
+                    localCaptureRepository.markJobProgress(
+                        clipId = clipId,
+                        uploadState = if (snapshot.status == "completed") "completed" else snapshot.status,
+                        backendJobId = snapshot.id,
+                        backendSessionId = snapshot.sessionIds.firstOrNull(),
+                        backendMessage = uploadDetail,
+                    )
+                }
                 break
+            }
+
+            activeLocalClipRecordId?.let { clipId ->
+                localCaptureRepository.markJobProgress(
+                    clipId = clipId,
+                    uploadState = "processing",
+                    backendJobId = snapshot.id,
+                    backendSessionId = snapshot.sessionIds.firstOrNull(),
+                    backendMessage = snapshot.errorMessage ?: snapshot.progressMessage,
+                )
             }
 
             delay(2_000)
@@ -255,6 +304,9 @@ fun DriveSessionRoute() {
                             onStartSession = {
                                 sessionRunning = true
                                 cameraStatus = "Live drive session is active."
+                                coroutineScope.launch {
+                                    currentLocalSessionId = localCaptureRepository.startSession(backendUrl)
+                                }
                             },
                             onStopSession = {
                                 sessionRunning = false
@@ -263,6 +315,12 @@ fun DriveSessionRoute() {
                                     "Camera preview is armed and waiting for the next session."
                                 } else {
                                     "Camera not ready yet."
+                                }
+                                currentLocalSessionId?.let { sessionId ->
+                                    coroutineScope.launch {
+                                        localCaptureRepository.stopSession(sessionId)
+                                        currentLocalSessionId = null
+                                    }
                                 }
                             },
                         )
@@ -299,6 +357,15 @@ fun DriveSessionRoute() {
                                             uploadStateLabel = "Ready to send"
                                             uploadDetail = "Clip finalized locally. Send it to the backend to create an analysis job."
                                             uploadProgressPercent = 0
+                                            coroutineScope.launch {
+                                                activeLocalClipRecordId = localCaptureRepository.saveFinalizedClip(
+                                                    sessionId = currentLocalSessionId,
+                                                    backendUrl = backendUrl,
+                                                    clipFile = state.file,
+                                                    sizeBytes = state.bytes,
+                                                )
+                                                PendingClipUploadWorker.enqueue(context)
+                                            }
                                         }
 
                                         is LocalRecordingState.Error -> {
@@ -318,6 +385,11 @@ fun DriveSessionRoute() {
                             detail = recordingDetail,
                             clipName = latestClipName,
                             clipSizeBytes = latestClipSizeBytes,
+                        )
+
+                        FaceSignalsCard(
+                            snapshot = faceSignals,
+                            analyzerError = faceAnalyzerError,
                         )
 
                         BackendUploadCard(
@@ -359,6 +431,9 @@ fun DriveSessionRoute() {
                                     backendJobProgressPercent = 0
                                     backendJobMessage = null
                                     backendSessionId = null
+                                    activeLocalClipRecordId?.let { clipId ->
+                                        localCaptureRepository.markClipUploading(clipId)
+                                    }
 
                                     runCatching {
                                         val uploadedVideo = backendClient.uploadVideo(
@@ -372,12 +447,25 @@ fun DriveSessionRoute() {
                                         uploadedVideoId = uploadedVideo.id
                                         uploadStateLabel = "Creating job"
                                         uploadDetail = "Clip stored on the backend. Creating the analysis job now."
+                                        activeLocalClipRecordId?.let { clipId ->
+                                            localCaptureRepository.markClipUploaded(
+                                                clipId = clipId,
+                                                uploadedVideoId = uploadedVideo.id,
+                                            )
+                                        }
 
                                         val job = backendClient.createAnalysisJob(
                                             baseUrl = backendUrl,
                                             uploadedVideoId = uploadedVideo.id,
                                         )
                                         createdJobId = job.id
+                                        activeLocalClipRecordId?.let { clipId ->
+                                            localCaptureRepository.markJobCreated(
+                                                clipId = clipId,
+                                                backendJobId = job.id,
+                                                backendMessage = "Backend job created and queued for analysis.",
+                                            )
+                                        }
                                         applyJobSnapshot(
                                             snapshot = job,
                                             onStatus = { status ->
@@ -401,6 +489,13 @@ fun DriveSessionRoute() {
                                     }.onFailure { error ->
                                         uploadStateLabel = "Error"
                                         uploadDetail = error.message ?: "Could not upload the clip to the backend."
+                                        activeLocalClipRecordId?.let { clipId ->
+                                            localCaptureRepository.markClipFailed(
+                                                clipId = clipId,
+                                                backendMessage = uploadDetail,
+                                            )
+                                        }
+                                        PendingClipUploadWorker.enqueue(context)
                                     }
                                 }
                             },
@@ -442,6 +537,12 @@ fun DriveSessionRoute() {
                             },
                         )
 
+                        LocalQueueCard(
+                            currentLocalSessionId = currentLocalSessionId,
+                            recentSessions = recentLocalSessions,
+                            recentClips = recentLocalClips,
+                        )
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -472,6 +573,7 @@ fun DriveSessionRoute() {
                                         modifier = Modifier.fillMaxSize(),
                                         controller = cameraController,
                                         preferredLensFacing = CameraSelector.LENS_FACING_FRONT,
+                                        frameAnalyzer = faceAnalyzer,
                                         onCameraReady = { label ->
                                             cameraStatus = label
                                             cameraError = null
@@ -680,6 +782,121 @@ private fun RecordingControls(
             enabled = sessionRunning && isRecording,
         ) {
             Text("Stop clip")
+        }
+    }
+}
+
+@Composable
+private fun FaceSignalsCard(
+    snapshot: FaceSignalSnapshot,
+    analyzerError: String?,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Local face signals",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Face present: ${if (snapshot.facePresent) "Yes" else "No"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Eye closure: ${snapshot.eyeClosurePercent}%",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Yawn proxy: ${snapshot.yawnPercent}%",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Head orientation: ${snapshot.headOrientationLabel} (${snapshot.headTurnPercent}%)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = snapshot.statusLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            if (analyzerError != null) {
+                Text(
+                    text = analyzerError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Copper60,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalQueueCard(
+    currentLocalSessionId: String?,
+    recentSessions: List<LocalDriveSessionEntity>,
+    recentClips: List<LocalClipRecordEntity>,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Local queue",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Current session: ${currentLocalSessionId ?: "No active local session"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            Text(
+                text = "Saved sessions: ${recentSessions.size}  •  Saved clips: ${recentClips.size}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ink70,
+            )
+            if (recentClips.isEmpty()) {
+                Text(
+                    text = "No local clips stored yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink70,
+                )
+            } else {
+                recentClips.take(4).forEach { clip ->
+                    Text(
+                        text = "${clip.fileName}  •  ${clip.uploadState}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ink70,
+                    )
+                    if (!clip.backendMessage.isNullOrBlank()) {
+                        Text(
+                            text = clip.backendMessage ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Ink70,
+                        )
+                    }
+                }
+            }
         }
     }
 }

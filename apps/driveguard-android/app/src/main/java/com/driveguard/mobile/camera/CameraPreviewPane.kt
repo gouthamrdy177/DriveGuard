@@ -2,6 +2,7 @@ package com.driveguard.mobile.camera
 
 import android.util.Log
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -15,6 +16,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.io.Closeable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 private const val CAMERA_PREVIEW_TAG = "DriveGuardCameraPreview"
 
@@ -23,6 +27,7 @@ fun CameraPreviewPane(
     modifier: Modifier = Modifier,
     controller: DriveSessionCameraController,
     preferredLensFacing: Int = CameraSelector.LENS_FACING_FRONT,
+    frameAnalyzer: ImageAnalysis.Analyzer? = null,
     onCameraReady: (String) -> Unit,
     onCameraError: (String) -> Unit,
 ) {
@@ -40,8 +45,11 @@ fun CameraPreviewPane(
     val currentOnCameraReady = rememberUpdatedState(onCameraReady)
     val currentOnCameraError = rememberUpdatedState(onCameraError)
     val boundProviderState = remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val analysisExecutor = remember(frameAnalyzer) {
+        frameAnalyzer?.let { Executors.newSingleThreadExecutor() }
+    }
 
-    DisposableEffect(lifecycleOwner, preferredLensFacing) {
+    DisposableEffect(lifecycleOwner, preferredLensFacing, frameAnalyzer) {
         val listener = Runnable {
             try {
                 val cameraProvider = cameraProviderFuture.get()
@@ -52,8 +60,17 @@ fun CameraPreviewPane(
                     .build()
                     .also { it.surfaceProvider = previewView.surfaceProvider }
                 val videoCapture = controller.buildVideoCapture()
+                val useCases = mutableListOf(preview, videoCapture)
 
-                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                if (frameAnalyzer != null && analysisExecutor != null) {
+                    val imageAnalysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                        .also { it.setAnalyzer(analysisExecutor, frameAnalyzer) }
+                    useCases += imageAnalysis
+                }
+
+                cameraProvider.bindToLifecycle(lifecycleOwner, selector, *useCases.toTypedArray())
                 boundProviderState.value = cameraProvider
                 currentOnCameraReady.value(cameraLabelFor(selector))
             } catch (exception: Exception) {
@@ -69,6 +86,10 @@ fun CameraPreviewPane(
         onDispose {
             boundProviderState.value?.unbindAll()
             boundProviderState.value = null
+            analysisExecutor?.shutdown()
+            if (frameAnalyzer is Closeable) {
+                frameAnalyzer.close()
+            }
             controller.release()
         }
     }

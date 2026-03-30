@@ -1,0 +1,80 @@
+package com.driveguard.mobile.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface LocalCaptureDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSession(session: LocalDriveSessionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClip(clip: LocalClipRecordEntity): Long
+
+    @Query(
+        """
+        UPDATE local_drive_sessions
+        SET status = :status, endedAtEpochMs = :endedAtEpochMs, updatedAtEpochMs = :updatedAtEpochMs
+        WHERE id = :sessionId
+        """,
+    )
+    suspend fun finishSession(
+        sessionId: String,
+        status: String,
+        endedAtEpochMs: Long,
+        updatedAtEpochMs: Long,
+    )
+
+    @Query(
+        """
+        UPDATE local_clip_records
+        SET uploadState = :uploadState,
+            uploadedVideoId = :uploadedVideoId,
+            backendJobId = :backendJobId,
+            backendSessionId = :backendSessionId,
+            backendMessage = :backendMessage,
+            updatedAtEpochMs = :updatedAtEpochMs
+        WHERE id = :clipId
+        """,
+    )
+    suspend fun updateClipUploadState(
+        clipId: Long,
+        uploadState: String,
+        uploadedVideoId: String?,
+        backendJobId: String?,
+        backendSessionId: String?,
+        backendMessage: String?,
+        updatedAtEpochMs: Long,
+    )
+
+    @Query(
+        """
+        SELECT * FROM local_drive_sessions
+        ORDER BY updatedAtEpochMs DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentSessions(limit: Int = 5): Flow<List<LocalDriveSessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM local_clip_records
+        ORDER BY updatedAtEpochMs DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentClips(limit: Int = 8): Flow<List<LocalClipRecordEntity>>
+
+    @Query(
+        """
+        SELECT * FROM local_clip_records
+        WHERE uploadState IN ('pending', 'failed')
+        ORDER BY createdAtEpochMs ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun listPendingClips(limit: Int = 10): List<LocalClipRecordEntity>
+}
