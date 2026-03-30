@@ -1,299 +1,160 @@
 # DriveGuard AI
 
-DriveGuard AI is a modular Python prototype for **driver monitoring** and **video telematics**. It analyzes a webcam stream or offline cabin videos to detect risky behaviors such as phone use, distraction, drowsiness, yawning, and missing seatbelt usage, then aggregates incidents into session-level reports with a cumulative safety score.
+DriveGuard AI is a multi-surface driver monitoring prototype that combines:
 
-The repository is designed as a **portfolio and prototyping environment** rather than a production-ready fleet platform. It demonstrates how real-time computer vision, temporal tracking, rule-based behavior analysis, and report generation can be combined into one coherent driver-risk pipeline.
+- a modular Python computer-vision pipeline for webcam and offline video analysis
+- a persistent FastAPI backend for uploads, jobs, sessions, incidents, and report artifacts
+- a Vue 3 dashboard for upload, browser live demo, and session review
+- an Android edge client that now performs local risk detection before sending only useful clips
 
-## Vision
+The repository is intentionally built as a prototyping and portfolio environment rather than a production fleet platform. The goal is to make the full product direction visible end to end: local capture, temporal risk logic, event prioritization, backend analysis orchestration, and human-readable review surfaces.
 
-The long-term goal is to move from a simple vision demo to a more complete driver-risk analysis system where:
+## Current Product Surfaces
 
-- a cabin video is processed locally or offline
-- risky driver behaviors are detected over time, not only frame by frame
-- incidents are aggregated into a session history
-- a cumulative driver safety score is produced
-- structured JSON/CSV reports can be exported for later review or integration
+### Python desktop and headless runtime
 
-Today, the repository already contains the foundation for that workflow.
-
-## What The Project Contains
-
-The current solution includes:
-
-- a **desktop GUI** built with Tkinter
-- a **persistent FastAPI backend** with Swagger / ReDoc
-- a **separate Vue 3 + TypeScript + Vite + Bootstrap web client scaffold**
-- a **separate Android client scaffold** for the future mobile demo flow
-- a **generic object detection layer** based on Ultralytics YOLOv8
-- a **specialized seatbelt detector** loaded as an optional second YOLO model
-- a **tracking layer** based on DeepSORT
-- a **driver face analysis layer** based on MediaPipe Face Landmarker
-- a **rule-based event engine**
-- a **session reporting layer** with cumulative scoring and JSON/CSV export
-- a **job persistence layer** for analysis jobs, sessions, incidents, and report artifacts
-- a **worker entry point** for queued inference execution
-
-At a high level, the system supports this flow:
-
-1. capture frames from a webcam, one video file, or a batch of clips
-2. detect objects such as person, phone, and other cabin-relevant objects
-3. detect seatbelt-specific states through a dedicated model when available
-4. track objects over time with persistent IDs
-5. estimate head orientation, off-road gaze proxy, eyes closed, and yawning
-6. convert temporal signals into incidents such as `PHONE_USE`, `DISTRACTION`, `DROWSINESS`, and `NO_SEATBELT`
-7. aggregate incidents into a source-level session report
-8. export reports to JSON and CSV
-
-## Main Features
-
-### Desktop Application
-
-- three source modes:
-  - webcam
-  - single video
-  - batch clips
-- live annotated preview in the GUI
-- live score and event summary
-- final source and batch summary messages
-
-### Headless Execution
-
-- reusable headless runner for non-GUI execution
-- explicit core inference facade for video, batch, and webcam analysis
-- local CLI for webcam, single-video, and batch analysis
-- local FastAPI API for persistent backend and service-style local execution
-- lightweight Tkinter API client for quickly testing local endpoints
-
-### Backend
-
-- FastAPI backend with OpenAPI schema
-- Swagger UI at `/docs`
-- ReDoc at `/redoc`
-- persisted analysis jobs, sessions, incidents, and report artifacts
-- upload endpoint for local video ingestion
-- queue-backed or inline analysis execution
-- worker entry point for Redis-backed processing
-
-### Future Demo Clients
-
-- `apps/driveguard-web`
-  - Vue 3
-  - TypeScript only
-  - Vite
-  - Bootstrap
-  - dashboard MVP now connected to the backend
-- `apps/driveguard-android`
-  - Kotlin
-  - Jetpack Compose
-  - Android Studio style project structure
-
-### Vision Pipeline
+The original Python stack still provides the main offline and desktop analysis pipeline:
 
 - YOLOv8 generic object detection
-- optional dedicated seatbelt YOLO model
-- DeepSORT temporal tracking
-- MediaPipe-based facial landmark analysis
-- session-safe source transitions
+- optional dedicated seatbelt model
+- DeepSORT tracking
+- MediaPipe face analysis
+- rule-based incident generation
+- cumulative driver safety scoring
+- JSON and CSV export
+- Tkinter GUI, CLI, API, and worker entry points
 
-### Driver Behavior Logic
+### FastAPI backend
 
-- phone-near-face tracking and `PHONE_USE`
-- off-road head/gaze proxy and `DISTRACTION`
-- eyes-closed duration and `DROWSINESS`
-- yawning detection
-- seatbelt-present / seatbelt-missing integration
+The backend persists and exposes:
 
-### Reporting
+- uploaded videos
+- analysis jobs
+- sessions
+- incidents
+- report artifacts
+- provenance-aware source origins such as `web_upload`, `web_live`, and `android_upload`
 
-- incident history per source
-- cumulative driver score per clip
-- batch roll-up summary
-- JSON export per source
-- CSV incident export per source
-- batch JSON summary export
+It supports local inline execution as well as Redis-backed worker execution.
+
+### Web dashboard
+
+`apps/driveguard-web` is now a functional MVP dashboard, not just a scaffold. It supports:
+
+- desktop file upload
+- browser live capture
+- analysis job progress and status review
+- source badges and provenance-aware session detail screens
+- polished demo flow from landing page to result review
+
+### Android edge client
+
+`apps/driveguard-android` is now an active on-device demo client with local intelligence. It supports:
+
+- CameraX preview and recording
+- MediaPipe face landmark inference on device
+- LiteRT YOLOv8n-based local object detection
+- local risk rules and behavior/object fusion
+- rolling pre-trigger and post-trigger clip capture
+- Room persistence for sessions, local events, and useful clips
+- WorkManager retry flow for backend upload when connectivity is available again
+
+This is an important shift for the project: Android is no longer just a future uploader shell. It already performs local edge pre-triage before backend delivery.
+
+## What The Repository Contains
+
+- `driver_monitoring/`
+  - Python driver monitoring pipeline, backend, CLI, GUI, exports, and worker code
+- `apps/driveguard-web/`
+  - Vue 3 + TypeScript dashboard
+- `apps/driveguard-android/`
+  - Kotlin + Jetpack Compose Android edge client
+- `tests/`
+  - backend and pipeline validation
+- `config.toml`
+  - runtime configuration for the Python stack
+- `backend_uploads/` and `backend_artifacts/`
+  - local backend storage used by the FastAPI service
+- `outputs/`
+  - exported run artifacts from local Python analysis
+
+## End-to-End Capability Snapshot
+
+At a high level, the repository now demonstrates three complementary flows:
+
+1. analyze webcam or cabin video locally with the Python stack
+2. upload or record clips through the web dashboard and review persisted backend results
+3. detect local driver-risk signals on Android, keep only useful event-driven clips, and push them to the backend as `android_upload`
+
+## Android Edge Pipeline
+
+The Android app now has its own local runtime path:
+
+1. CameraX streams the cabin preview and records rolling local clips
+2. MediaPipe Face Landmarker extracts face-derived signals such as:
+   - eye closure
+   - yawn intensity
+   - head turn
+   - head pitch
+   - simple downward gaze proxy
+3. LiteRT runs a lightweight `YOLOv8n` mobile model locally to detect risk objects such as:
+   - phone
+   - bottle
+   - cup
+4. the local rule engine converts raw signals into local events such as:
+   - `drowsiness_suspected`
+   - `distraction_suspected`
+   - `face_missing`
+   - `phone_usage_suspected`
+   - `severe_drowsiness_suspected`
+   - `object_distraction_suspected`
+5. a local suspicion score and event priority are computed
+6. only useful clips are finalized through a rolling pre-trigger / post-trigger buffer
+7. the app persists clips and events locally, then creates backend uploads and analysis jobs when network is available
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    Python["Python pipeline"] --> Backend["FastAPI backend"]
+    Web["Vue dashboard"] --> Backend
+    Android["Android edge app"] --> Local["Local face + object inference"]
+    Local --> Rules["Local rule engine + useful clip buffer"]
+    Rules --> Backend
+    Backend --> Review["Jobs, sessions, incidents, reports"]
+```
 
 ## Repository Structure
 
 ```text
-DriveGuardAI/
-├─ README.md
-├─ yolo.py
-├─ yolo.ipynb
-├─ yolov8n.pt
-├─ yolo-Weights/
-│  └─ yolov8n.pt
-├─ driver_monitoring/
-│  ├─ gui.py
-│  ├─ pipeline.py
-│  ├─ video_source.py
-│  ├─ detector.py
-│  ├─ tracker.py
-│  ├─ face_monitor.py
-│  ├─ event_engine.py
-│  ├─ scoring.py
-│  ├─ reporting.py
-│  ├─ export.py
-│  └─ assets/
-│     ├─ face_landmarker.task
-│     └─ seatbelt_best.pt
-└─ outputs/
-   └─ run_*/
+repo/
+|-- README.md
+|-- config.toml
+|-- yolo.py
+|-- yolov8n.pt
+|-- driver_monitoring/
+|   |-- api.py
+|   |-- api_gui.py
+|   |-- cli.py
+|   |-- core.py
+|   |-- gui.py
+|   |-- pipeline.py
+|   |-- backend/
+|   `-- assets/
+|-- apps/
+|   |-- driveguard-web/
+|   `-- driveguard-android/
+|-- tests/
+|-- backend_uploads/
+|-- backend_artifacts/
+`-- outputs/
 ```
 
-## Architecture Overview
+## Local Run Guide
 
-The codebase is intentionally modular. Each layer has a focused responsibility.
+### 1. Python desktop and backend stack
 
-- `video_source.py`
-  - webcam, video file, and batch clip ingestion
-- `detector.py`
-  - generic YOLO detector
-  - optional seatbelt YOLO detector
-  - merged normalized detections
-- `tracker.py`
-  - DeepSORT-based temporal object tracking
-- `face_monitor.py`
-  - MediaPipe-based head, eye, mouth, and off-road state estimation
-- `event_engine.py`
-  - rule-based behavior events
-- `reporting.py`
-  - incident aggregation and session reports
-- `scoring.py`
-  - cumulative session scoring
-- `export.py`
-  - overlays and JSON/CSV output
-- `gui.py`
-  - desktop orchestration and presentation layer
-- `core.py`
-  - stable inference facade reused by CLI and API
-- `contracts.py`
-  - backend-grade request/response models
-- `pipeline.py`
-  - end-to-end runtime coordination
-- `backend/`
-  - database, ORM models, repositories, schemas, services, and job execution
-
-## Full Pipeline
-
-```mermaid
-flowchart LR
-    Source["Webcam / Video / Batch Clips"] --> Pipeline["DriverMonitoringPipeline"]
-    Pipeline --> Detector["YOLOv8 Detector Layer"]
-    Detector --> Generic["Generic COCO Model"]
-    Detector --> Seatbelt["Optional Seatbelt Model"]
-    Detector --> Tracker["DeepSORT Tracker"]
-    Tracker --> Face["MediaPipe Face Monitor"]
-    Face --> Events["Event Engine"]
-    Tracker --> Events
-    Events --> Reporting["Session Aggregator"]
-    Reporting --> Scoring["Cumulative Scoring"]
-    Reporting --> Export["JSON / CSV Export"]
-    Reporting --> GUI["Tkinter GUI"]
-```
-
-## Modular Runtime View
-
-```mermaid
-flowchart TB
-    GUI["gui.py"] --> Pipeline["pipeline.py"]
-    Pipeline --> Source["video_source.py"]
-    Pipeline --> Detector["detector.py"]
-    Pipeline --> Tracker["tracker.py"]
-    Pipeline --> Face["face_monitor.py"]
-    Pipeline --> Engine["event_engine.py"]
-    Pipeline --> Report["reporting.py"]
-    Pipeline --> Score["scoring.py"]
-    Pipeline --> Export["export.py"]
-    API["api.py"] --> Backend["backend/*"]
-    Backend --> Core["core.py"]
-    Backend --> ReportStore["SQLite / PostgreSQL"]
-```
-
-## Behavior Analysis Flow
-
-```mermaid
-flowchart TB
-    Frame["Frame"] --> Objects["Object Detection"]
-    Frame --> Landmarks["Face Landmarks"]
-    Objects --> Tracks["Tracked Objects"]
-    Landmarks --> State["Driver State"]
-    Tracks --> Rules["Rule Engine"]
-    State --> Rules
-    Rules --> Incidents["Incident History"]
-    Incidents --> Score["Driver Safety Score"]
-    Incidents --> Files["JSON / CSV Reports"]
-```
-
-## Current Implementation Status
-
-### Implemented
-
-- Tkinter GUI with webcam, single-video, and batch modes
-- YOLOv8 generic object detection
-- optional dedicated seatbelt model integration
-- DeepSORT tracking
-- MediaPipe face landmark analysis
-- phone, distraction, drowsiness, yawning, and seatbelt event logic
-- source-level incident aggregation
-- cumulative session scoring
-- JSON/CSV report generation
-- batch summary export
-- persistent FastAPI backend with Swagger and ReDoc
-- job, session, incident, and artifact persistence
-- upload endpoint and queued job API
-- backend smoke tests
-
-### In Progress
-
-- calibration of thresholds for real cabin footage
-- better driver/seatbelt spatial association logic
-- more robust interpretation of `incorrect_seatbelt`
-- improvement of incident quality on difficult lighting and camera angles
-
-### Planned
-
-- richer scoring policies
-- stronger event traceability
-- dedicated fleet / insurer dashboard
-- deployment hardening and edge-device support
-- production-grade object storage and migrations
-- browser camera live demo flow in the web client
-- Android video upload flow
-
-## Current Limits
-
-The system is functional as a prototype, but it still has important limitations.
-
-### Product limits
-
-- backend persistence exists, but there is still no user authentication, fleet management, or multi-tenant access model
-- no multi-camera orchestration exists
-- no real insurer workflow is implemented
-
-### Vision limits
-
-- driver attention is approximated from head orientation, not true gaze tracking
-- detection quality depends heavily on cabin camera position, lighting, occlusion, and video quality
-- seatbelt logic depends on the quality and label semantics of the external seatbelt model
-- some behaviors are still inferred by heuristics rather than learned sequence models
-
-### Modeling limits
-
-- the score is rule-based, not statistically calibrated
-- no domain-specific training has been done on a proprietary trucking dataset
-- `incorrect_seatbelt` is currently treated conservatively as a missing-seatbelt condition
-- the system does not yet distinguish driver seat from passengers with strong identity guarantees
-
-### Runtime limits
-
-- inference runs locally on CPU by default and may be slow on weak hardware
-- the GUI is designed for prototyping, not industrial deployment
-- the default local backend uses inline execution for convenience rather than a production queue
-- artifacts are still stored on the local filesystem, not object storage
-
-## Running Locally
-
-### Requirements
+Requirements:
 
 - Python 3.x
 - `ultralytics`
@@ -307,67 +168,91 @@ The system is functional as a prototype, but it still has important limitations.
 - `redis`
 - `rq`
 - `python-multipart`
-- `httpx` for API tests
+- `httpx`
 
-Install dependencies:
+Install the main Python dependencies:
 
 ```bash
 python -m pip install ultralytics opencv-python pillow deep-sort-realtime mediapipe fastapi uvicorn sqlalchemy redis rq python-multipart httpx
 ```
 
-### Configuration
-
-Runtime behavior is externally configurable through `config.toml`.
-
-This includes:
-
-- model paths
-- detector confidence threshold
-- face-analysis thresholds
-- event thresholds
-- output directory
-- capture dimensions
-- backend database URL
-- backend queue mode
-- upload and artifact directories
-
-This phase makes the engine calibration-ready, but true threshold calibration still requires real cabin footage that is not included in the repository.
-
-### Start the application
+Run the original desktop GUI:
 
 ```bash
 python yolo.py
 ```
 
-### Run without Tkinter
-
-Single video:
-
-```bash
-python -m driver_monitoring.cli video --source path/to/video.mp4
-```
-
-Batch:
-
-```bash
-python -m driver_monitoring.cli batch --sources clip1.mp4 clip2.mp4
-```
-
-Webcam:
-
-```bash
-python -m driver_monitoring.cli webcam --device 0
-```
-
-### Local API
-
-Start the API locally with:
+Run the backend locally:
 
 ```bash
 python -m uvicorn driver_monitoring.api:app --host 127.0.0.1 --port 8000
 ```
 
-Then use:
+Run headless analysis:
+
+```bash
+python -m driver_monitoring.cli video --source path/to/video.mp4
+python -m driver_monitoring.cli batch --sources clip1.mp4 clip2.mp4
+python -m driver_monitoring.cli webcam --device 0
+```
+
+Run the worker for Redis-backed processing:
+
+```bash
+python -m driver_monitoring.worker --config config.toml
+```
+
+Run tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+### 2. Web dashboard
+
+Run the web HMI:
+
+```bash
+cd apps/driveguard-web
+npm install
+npm run dev
+```
+
+Build it:
+
+```bash
+cd apps/driveguard-web
+npm run build
+```
+
+### 3. Android edge client
+
+Build the Android app:
+
+```powershell
+cd apps/driveguard-android
+.\gradlew.bat app:assembleDebug
+```
+
+The Android app includes these local assets:
+
+- `face_landmarker.task`
+- `yolov8n_float16.tflite`
+
+Typical local setup:
+
+1. start the FastAPI backend on your machine
+2. install the Android app on an emulator or device
+3. open the Settings screen and configure the backend URL
+4. open the Drive Session screen
+5. grant camera and microphone permissions
+6. start a session and let the app capture only useful local clips
+
+For the Android emulator, the default backend target is `http://10.0.2.2:8000`.
+
+## API Notes
+
+The backend exposes:
 
 - `GET /health`
 - `POST /videos`
@@ -381,126 +266,58 @@ Then use:
 - `GET /docs`
 - `GET /redoc`
 
-For immediate non-persistent testing, the development endpoints remain available:
+Development-only convenience endpoints remain available for immediate analysis:
 
 - `POST /dev/analyze/video`
 - `POST /dev/analyze/batch`
 
-### Queue modes
+## Current Implementation Status
 
-`config.toml` now supports multiple backend queue modes:
+### Implemented
 
-- `inline`
-  - default local mode
-  - runs analysis immediately in the API process
-- `redis`
-  - pushes jobs into Redis
-  - consumed by `python -m driver_monitoring.worker`
-- `rq`
-  - optional RQ-based mode for compatible deployment environments
+- Python desktop GUI and headless pipeline
+- FastAPI persistence and job orchestration
+- Vue dashboard with upload, browser live demo, and session review
+- Android Compose app with:
+  - home screen
+  - backend settings
+  - drive session screen
+  - local face inference
+  - local risk object detection
+  - rule-based behavior/object fusion
+  - rolling useful clip buffer
+  - local Room queue
+  - background upload retry worker
 
-For the current MVP path, the intended policy is:
+### In progress
 
-- `inline` first for local simplicity
-- `redis` second when async demo behavior is needed
-- `rq` optional only
+- threshold tuning on real cabin footage
+- improvement of spatial robustness for seatbelt and driver association
+- stronger Android product flow beyond the current drive-session-first MVP
 
-### Worker
+### Planned
 
-To run the worker for Redis-backed processing:
+- richer calibration and scoring policies
+- stronger sequence reasoning beyond heuristics
+- richer Android review and upload management flows
+- auth, fleet management, and deployment hardening
+- cloud-ready storage and migration strategy
 
-```bash
-python -m driver_monitoring.worker --config config.toml
-```
+## Current Limits
 
-### Lightweight API Test GUI
+- driver attention still relies on head pose and a simple downward gaze proxy, not full gaze tracking
+- Android risk object detection is intentionally narrow in v1 and currently focuses on phone and drink-related classes
+- scoring remains heuristic and is not statistically calibrated on a proprietary fleet dataset
+- backend storage is still local filesystem based
+- the project does not yet include authentication, fleet management, or multi-tenant controls
 
-To validate local API calls quickly through a small Tkinter client:
+## Additional Docs
 
-```bash
-python -m driver_monitoring.api_gui
-```
-
-This helper GUI lets you:
-
-- set the local API base URL
-- choose a single video or a batch of clips
-- choose between persistent backend mode and immediate dev mode
-- call `GET /health`
-- call backend job endpoints or dev analysis endpoints
-- inspect the JSON response directly
-
-### Optional seatbelt model
-
-If `driver_monitoring/assets/seatbelt_best.pt` is present, DriveGuard AI automatically enables the dedicated seatbelt detector alongside the main COCO model.
-
-### Tests
-
-Run the local test suite with:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-### Web Dashboard
-
-Run the web HMI from:
-
-```bash
-cd apps/driveguard-web
-npm install
-npm run dev
-```
-
-Build it with:
-
-```bash
-cd apps/driveguard-web
-npm run build
-```
-
-The web dashboard now includes:
-
-- file upload analysis
-- browser camera `Live Demo` recording
-- automatic upload of short recorded clips
-- job progress, ETA, and cancellation
-- automatic redirect to the resulting session when the browser demo completes
-- provenance-aware results for `web_upload`, `web_live`, and future `android_upload`
-- a more polished `Home`, `Jobs`, and `Session Detail` flow for live demonstration
-
-## Output Artifacts
-
-Each run generates a directory under `outputs/run_*` containing:
-
-- one JSON summary per processed source
-- one CSV incident table per processed source
-- one batch summary JSON file
-
-## Tech Stack
-
-- Python
-- Ultralytics YOLOv8
-- OpenCV
-- DeepSORT
-- MediaPipe Tasks
-- Tkinter
-- FastAPI
-- SQLAlchemy
-- Redis
-- JSON / CSV export
+- Android client details: `apps/driveguard-android/README.md`
+- Web dashboard details: `apps/driveguard-web/README.md`
 
 ## Development Notes
 
-- the repository started from a simple YOLO webcam detector and has been progressively refactored into a modular driver-monitoring prototype
-- the current architecture already supports iterative extension without rewriting the full pipeline
-- the project is intentionally explicit and educational: each layer remains understandable and separable
-
-## Roadmap
-
-- improve event calibration with real cabin footage
-- refine seatbelt and phone-driver association logic
-- add richer temporal driver behavior reasoning
-- refine the web live demo flow and extend it with richer result review
-- build the Android uploader flow
-- add object storage, migrations, auth, and cloud deployment hardening
+- the repository started from a simple YOLO webcam detector and was progressively refactored into a broader product prototype
+- the codebase is intentionally explicit and modular so each layer can be understood and evolved independently
+- the current repo now demonstrates both cloud-style orchestration and edge-style local pre-triage in the same project
