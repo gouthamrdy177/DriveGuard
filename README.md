@@ -1,146 +1,197 @@
 # DriveGuard AI
 
-DriveGuard AI is a multi-surface driver monitoring prototype that combines:
+DriveGuard AI is a multi-surface driver monitoring prototype.
 
-- a modular Python computer-vision pipeline for webcam and offline video analysis
-- a persistent FastAPI backend for uploads, jobs, sessions, incidents, and report artifacts
-- a Vue 3 dashboard for upload, browser live demo, and session review
-- an Android edge client that now performs local risk detection before sending only useful clips
+It combines:
 
-The repository is intentionally built as a prototyping and portfolio environment rather than a production fleet platform. The goal is to make the full product direction visible end to end: local capture, temporal risk logic, event prioritization, backend analysis orchestration, and human-readable review surfaces.
+- a Python computer-vision runtime for webcam and offline video analysis
+- a FastAPI backend for uploads, jobs, sessions, incidents, and artifacts
+- a Vue 3 dashboard for demo, review, and job tracking
+- an Android edge app that performs local risk detection and only uploads useful clips
 
-## Current Product Surfaces
+The project is built as a product prototype, not as a production fleet platform.
+Its goal is to demonstrate the full chain:
 
-### Python desktop and headless runtime
+- detect risky behavior locally or from uploaded video
+- persist analysis and progress in a backend
+- review results in a browser dashboard
+- push Android edge events into the same backend and review flow
 
-The original Python stack still provides the main offline and desktop analysis pipeline:
+## What The Project Actually Does
 
-- YOLOv8 generic object detection
-- optional dedicated seatbelt model
-- DeepSORT tracking
-- MediaPipe face analysis
-- rule-based incident generation
-- cumulative driver safety scoring
-- JSON and CSV export
-- Tkinter GUI, CLI, API, and worker entry points
+Today the repository can:
 
-### FastAPI backend
+- analyze cabin video with YOLOv8, tracking, face monitoring, and rule-based incident logic
+- score a driver session and export JSON / CSV artifacts
+- accept uploaded videos through a backend API
+- create asynchronous analysis jobs and persist their results
+- display jobs, sessions, incidents, and source provenance in a web dashboard
+- run on Android with CameraX, MediaPipe, LiteRT, local risk rules, and useful clip extraction
+- sync Android edge sessions and edge events into the backend for later review
 
-The backend persists and exposes:
+Typical risk signals and events currently covered:
 
-- uploaded videos
-- analysis jobs
-- sessions
-- incidents
-- report artifacts
-- provenance-aware source origins such as `web_upload`, `web_live`, and `android_upload`
+- phone use
+- distraction / off-road attention
+- drowsiness
+- yawning
+- face missing
+- seatbelt-related signals in the Python pipeline
+- local Android object-assisted suspicion such as phone + gaze down
 
-It supports local inline execution as well as Redis-backed worker execution.
+## Main Components
 
-### Web dashboard
+### 1. Python runtime
 
-`apps/driveguard-web` is now a functional MVP dashboard, not just a scaffold. It supports:
+Located mainly in `driver_monitoring/`.
+
+This is the original CV core of the project. It handles:
+
+- video ingestion
+- YOLO detection
+- tracking
+- face analysis
+- event generation
+- scoring
+- report export
+
+Key files:
+
+- `driver_monitoring/pipeline.py`
+- `driver_monitoring/event_engine.py`
+- `driver_monitoring/runner.py`
+- `driver_monitoring/gui.py`
+- `driver_monitoring/cli.py`
+
+### 2. FastAPI backend
+
+The backend persists uploaded videos, analysis jobs, sessions, incidents, artifacts, and Android edge context.
+
+Key files:
+
+- `driver_monitoring/api.py`
+- `driver_monitoring/backend/models.py`
+- `driver_monitoring/backend/services.py`
+- `driver_monitoring/backend/jobs.py`
+
+### 3. Web dashboard
+
+Located in `apps/driveguard-web/`.
+
+This is the browser HMI for:
 
 - desktop file upload
-- browser live capture
-- analysis job progress and status review
-- source badges and provenance-aware session detail screens
-- polished demo flow from landing page to result review
+- browser live demo
+- job monitoring
+- session review
+- Android edge summary review
 
-### Android edge client
+### 4. Android edge app
 
-`apps/driveguard-android` is now an active on-device demo client with local intelligence. It supports:
+Located in `apps/driveguard-android/`.
 
-- CameraX preview and recording
-- MediaPipe face landmark inference on device
-- LiteRT YOLOv8n-based local object detection
-- local risk rules and behavior/object fusion
-- rolling pre-trigger and post-trigger clip capture
-- Room persistence for sessions, local events, and useful clips
-- WorkManager retry flow for backend upload when connectivity is available again
+This is the on-device demo client. It currently supports:
 
-This is an important shift for the project: Android is no longer just a future uploader shell. It already performs local edge pre-triage before backend delivery.
-
-## What The Repository Contains
-
-- `driver_monitoring/`
-  - Python driver monitoring pipeline, backend, CLI, GUI, exports, and worker code
-- `apps/driveguard-web/`
-  - Vue 3 + TypeScript dashboard
-- `apps/driveguard-android/`
-  - Kotlin + Jetpack Compose Android edge client
-- `tests/`
-  - backend and pipeline validation
-- `config.toml`
-  - runtime configuration for the Python stack
-- `backend_uploads/` and `backend_artifacts/`
-  - local backend storage used by the FastAPI service
-- `outputs/`
-  - exported run artifacts from local Python analysis
-
-## End-to-End Capability Snapshot
-
-At a high level, the repository now demonstrates three complementary flows:
-
-1. analyze webcam or cabin video locally with the Python stack
-2. upload or record clips through the web dashboard and review persisted backend results
-3. detect local driver-risk signals on Android, keep only useful event-driven clips, and push them to the backend as `android_upload`
-
-## Android Edge Pipeline
-
-The Android app now has its own local runtime path:
-
-1. CameraX streams the cabin preview and records rolling local clips
-2. MediaPipe Face Landmarker extracts face-derived signals such as:
-   - eye closure
-   - yawn intensity
-   - head turn
-   - head pitch
-   - simple downward gaze proxy
-3. LiteRT runs a lightweight `YOLOv8n` mobile model locally to detect risk objects such as:
-   - phone
-   - bottle
-   - cup
-4. the local rule engine converts raw signals into local events such as:
-   - `drowsiness_suspected`
-   - `distraction_suspected`
-   - `face_missing`
-   - `phone_usage_suspected`
-   - `severe_drowsiness_suspected`
-   - `object_distraction_suspected`
-5. a local suspicion score and event priority are computed
-6. only useful clips are finalized through a rolling pre-trigger / post-trigger buffer
-7. the app persists clips and events locally, then creates backend uploads and analysis jobs when network is available
+- CameraX preview
+- MediaPipe face signals
+- LiteRT YOLOv8n mobile object detection
+- local rule engine
+- rolling pre-trigger / post-trigger clip capture
+- Room persistence
+- background upload retry with WorkManager
+- sync of `device`, `device_session`, and `edge_event` to the backend
 
 ## Architecture Overview
 
+### Simple view
+
 ```mermaid
 flowchart LR
-    Python["Python pipeline"] --> Backend["FastAPI backend"]
-    Web["Vue dashboard"] --> Backend
-    Android["Android edge app"] --> Local["Local face + object inference"]
-    Local --> Rules["Local rule engine + useful clip buffer"]
-    Rules --> Backend
+    Video["Video or camera source"] --> Python["Python analysis runtime"]
+    Browser["Web dashboard"] --> Backend["FastAPI backend"]
+    Android["Android edge app"] --> Backend
+    Python --> Backend
     Backend --> Review["Jobs, sessions, incidents, reports"]
+    Review --> Browser
 ```
 
-## Repository Structure
+### Detailed view
+
+```mermaid
+flowchart TD
+    subgraph Sources["Input surfaces"]
+        DesktopVideo["Desktop video files"]
+        BrowserLive["Browser live capture"]
+        AndroidCamera["Android camera stream"]
+        PythonWebcam["Python webcam / CLI / GUI"]
+    end
+
+    subgraph Edge["Android edge runtime"]
+        AndroidCamera --> CameraX["CameraX preview and rolling capture"]
+        CameraX --> Face["MediaPipe face signals"]
+        CameraX --> Objects["LiteRT YOLOv8n object detection"]
+        Face --> Rules["Local rule engine and suspicion score"]
+        Objects --> Rules
+        Rules --> Buffer["Useful clip buffer pre/post trigger"]
+        Buffer --> Room["Room local storage"]
+        Room --> AndroidWorker["WorkManager upload retry"]
+    end
+
+    subgraph Backend["FastAPI backend and persistence"]
+        Uploads["Uploaded videos"]
+        Jobs["Analysis jobs"]
+        Sessions["Analysis sessions"]
+        Incidents["Incidents"]
+        Artifacts["Report artifacts"]
+        Devices["Device / device_session / edge_event"]
+    end
+
+    subgraph PythonCore["Python CV runtime"]
+        PythonWebcam --> Pipeline["Detection + tracking + face monitor + scoring"]
+        DesktopVideo --> Pipeline
+        Pipeline --> Reports["JSON / CSV session reports"]
+    end
+
+    BrowserLive --> Uploads
+    BrowserLive --> Jobs
+    AndroidWorker --> Uploads
+    AndroidWorker --> Jobs
+    Rules --> Devices
+    Reports --> Sessions
+    Reports --> Incidents
+    Reports --> Artifacts
+    Uploads --> Jobs
+    Jobs --> Pipeline
+    Jobs --> Sessions
+
+    subgraph Web["Vue dashboard"]
+        Home["Home"]
+        NewAnalysis["New Analysis"]
+        LiveDemo["Live Demo"]
+        JobsView["Jobs"]
+        SessionDetail["Session Detail"]
+    end
+
+    Backend --> Web
+    Devices --> SessionDetail
+    Sessions --> SessionDetail
+    Incidents --> SessionDetail
+```
+
+## Repository Layout
 
 ```text
-repo/
+ADAS_YOLOv8-and-OpenCV/
 |-- README.md
 |-- config.toml
 |-- yolo.py
-|-- yolov8n.pt
 |-- driver_monitoring/
 |   |-- api.py
-|   |-- api_gui.py
 |   |-- cli.py
-|   |-- core.py
 |   |-- gui.py
 |   |-- pipeline.py
-|   |-- backend/
-|   `-- assets/
+|   |-- event_engine.py
+|   `-- backend/
 |-- apps/
 |   |-- driveguard-web/
 |   `-- driveguard-android/
@@ -150,67 +201,69 @@ repo/
 `-- outputs/
 ```
 
-## Local Run Guide
+Important generated directories:
 
-### 1. Python desktop and backend stack
+- `backend_uploads/` stores uploaded videos
+- `backend_artifacts/` stores persisted exported reports
+- `outputs/` stores local Python analysis outputs
 
-Requirements:
+## Prerequisites
+
+### Core
 
 - Python 3.x
-- `ultralytics`
-- `opencv-python`
-- `pillow`
-- `deep-sort-realtime`
-- `mediapipe`
-- `fastapi`
-- `uvicorn`
-- `sqlalchemy`
-- `redis`
-- `rq`
-- `python-multipart`
-- `httpx`
+- Node.js + npm
+- Git
 
-Install the main Python dependencies:
+### For Android
+
+- JDK 17
+- Android Studio or Android SDK command-line tooling
+
+## Configuration
+
+The main runtime configuration lives in `config.toml`.
+
+It defines:
+
+- model paths
+- runtime dimensions and confidence threshold
+- face thresholds
+- rule thresholds
+- backend storage and queue behavior
+
+Current backend defaults include:
+
+- SQLite database: `sqlite:///driveguard_ai.db`
+- queue backend: `inline`
+- uploads directory: `backend_uploads`
+- artifacts directory: `backend_artifacts`
+- local web CORS: `http://localhost:5173` and `http://127.0.0.1:5173`
+
+## Quick Start
+
+If you want the fastest meaningful demo, start with the backend + web dashboard.
+
+### 1. Install Python dependencies
 
 ```bash
 python -m pip install ultralytics opencv-python pillow deep-sort-realtime mediapipe fastapi uvicorn sqlalchemy redis rq python-multipart httpx
 ```
 
-Run the original desktop GUI:
+### 2. Start the backend
 
-```bash
-python yolo.py
-```
-
-Run the backend locally:
+From the repo root:
 
 ```bash
 python -m uvicorn driver_monitoring.api:app --host 127.0.0.1 --port 8000
 ```
 
-Run headless analysis:
+Useful URLs:
 
-```bash
-python -m driver_monitoring.cli video --source path/to/video.mp4
-python -m driver_monitoring.cli batch --sources clip1.mp4 clip2.mp4
-python -m driver_monitoring.cli webcam --device 0
-```
+- Swagger UI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- ReDoc: [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
 
-Run the worker for Redis-backed processing:
-
-```bash
-python -m driver_monitoring.worker --config config.toml
-```
-
-Run tests:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-### 2. Web dashboard
-
-Run the web HMI:
+### 3. Start the web dashboard
 
 ```bash
 cd apps/driveguard-web
@@ -218,106 +271,264 @@ npm install
 npm run dev
 ```
 
-Build it:
+Open the Vite URL shown in the terminal, usually:
+
+- [http://localhost:5173](http://localhost:5173)
+
+### 4. Run a first demo
+
+Recommended browser flow:
+
+1. open the web dashboard
+2. go to `New Analysis` for desktop upload or `Live Demo` for browser capture
+3. create an analysis job
+4. open `Jobs`
+5. open the resulting `Session Detail`
+
+## How To Run Each Part
+
+### A. Python desktop GUI
+
+This runs the original local desktop analysis UI.
+
+```bash
+python yolo.py
+```
+
+Entry point:
+
+- `yolo.py`
+
+### B. Python CLI
+
+Use the CLI when you want local analysis without the Tkinter GUI.
+
+Single video:
+
+```bash
+python -m driver_monitoring.cli video --source path/to/video.mp4
+```
+
+Batch:
+
+```bash
+python -m driver_monitoring.cli batch --sources clip1.mp4 clip2.mp4
+```
+
+Webcam:
+
+```bash
+python -m driver_monitoring.cli webcam --device 0
+```
+
+### C. FastAPI backend
+
+```bash
+python -m uvicorn driver_monitoring.api:app --host 127.0.0.1 --port 8000
+```
+
+If you want queue-based processing later, the repository also contains a worker entry point:
+
+```bash
+python -m driver_monitoring.worker --config config.toml
+```
+
+Note:
+
+- the default `config.toml` currently uses `queue_backend = "inline"`, so jobs run locally in-process unless you change the config
+
+### D. Web dashboard
+
+Development:
+
+```bash
+cd apps/driveguard-web
+npm install
+npm run dev
+```
+
+Production build:
 
 ```bash
 cd apps/driveguard-web
 npm run build
 ```
 
-### 3. Android edge client
+### E. Android edge app
 
-Build the Android app:
+Build a debug APK:
 
 ```powershell
 cd apps/driveguard-android
 .\gradlew.bat app:assembleDebug
 ```
 
-The Android app includes these local assets:
+Then:
 
-- `face_landmarker.task`
-- `yolov8n_float16.tflite`
-
-Typical local setup:
-
-1. start the FastAPI backend on your machine
-2. install the Android app on an emulator or device
-3. open the Settings screen and configure the backend URL
-4. open the Drive Session screen
+1. install the APK on an emulator or a real device
+2. open `Settings`
+3. set the backend URL
+4. open `Drive`
 5. grant camera and microphone permissions
-6. start a session and let the app capture only useful local clips
+6. start a session
+7. review local events in `Events`
+8. let useful clips sync to the backend
 
-For the Android emulator, the default backend target is `http://10.0.2.2:8000`.
+Android backend URL tips:
 
-## API Notes
+- emulator: `http://10.0.2.2:8000`
+- physical device: use your machine LAN IP, for example `http://192.168.x.x:8000`
 
-The backend exposes:
+## How To Execute Typical Product Flows
+
+### Flow 1: Local Python analysis only
+
+Use this when you want to test the CV pipeline directly:
+
+```bash
+python -m driver_monitoring.cli video --source path/to/video.mp4
+```
+
+Result:
+
+- local processing
+- local exported outputs in `outputs/`
+
+### Flow 2: Browser upload -> backend -> dashboard review
+
+1. start the backend
+2. start the web dashboard
+3. upload a file in `New Analysis`
+4. watch progress in `Jobs`
+5. inspect incidents in `Session Detail`
+
+### Flow 3: Browser live demo -> backend -> dashboard review
+
+1. start backend and web
+2. open `Live Demo`
+3. record a short clip from the browser camera
+4. upload automatically
+5. inspect the resulting job and session
+
+### Flow 4: Android edge -> backend -> dashboard review
+
+1. start backend
+2. install the Android app
+3. configure backend URL in Android settings
+4. open `Drive` and start a session
+5. let Android detect local risk signals and create useful clips
+6. let Android sync the clip and edge context
+7. inspect the resulting session in the web dashboard
+
+## API Surface
+
+Main backend endpoints:
 
 - `GET /health`
 - `POST /videos`
-- `GET /analysis-jobs`
 - `POST /analysis-jobs`
+- `GET /analysis-jobs`
 - `GET /analysis-jobs/{id}`
+- `POST /analysis-jobs/{id}/cancel`
 - `GET /sessions`
 - `GET /sessions/{id}`
 - `GET /sessions/{id}/incidents`
+- `GET /sessions/{id}/edge-summary`
 - `GET /reports/{id}`
-- `GET /docs`
-- `GET /redoc`
 
-Development-only convenience endpoints remain available for immediate analysis:
+Android-specific backend endpoints:
+
+- `PUT /mobile/devices/{device_id}`
+- `PUT /mobile/device-sessions/{device_session_id}`
+- `PUT /mobile/edge-events/{edge_event_id}`
+
+Development-only immediate analysis endpoints:
 
 - `POST /dev/analyze/video`
 - `POST /dev/analyze/batch`
 
-## Current Implementation Status
+## How To Test The Project
 
-### Implemented
+### 1. Python and backend automated tests
 
-- Python desktop GUI and headless pipeline
-- FastAPI persistence and job orchestration
-- Vue dashboard with upload, browser live demo, and session review
-- Android Compose app with:
-  - home screen
-  - backend settings
-  - drive session screen
-  - local face inference
-  - local risk object detection
-  - rule-based behavior/object fusion
-  - rolling useful clip buffer
-  - local Room queue
-  - background upload retry worker
+From the repo root:
 
-### In progress
+```bash
+python -m unittest discover -s tests -v
+```
 
-- threshold tuning on real cabin footage
-- improvement of spatial robustness for seatbelt and driver association
-- stronger Android product flow beyond the current drive-session-first MVP
+Current automated coverage includes:
 
-### Planned
+- backend API behavior
+- event engine logic
+- reporting
+- scoring
 
-- richer calibration and scoring policies
-- stronger sequence reasoning beyond heuristics
-- richer Android review and upload management flows
-- auth, fleet management, and deployment hardening
-- cloud-ready storage and migration strategy
+Test files:
+
+- `tests/test_backend_api.py`
+- `tests/test_event_engine.py`
+- `tests/test_reporting.py`
+- `tests/test_scoring.py`
+
+### 2. Web validation
+
+The web app currently does not have a dedicated automated test suite.
+The practical validation command today is the production build:
+
+```bash
+cd apps/driveguard-web
+npm run build
+```
+
+This validates:
+
+- TypeScript typing
+- Vue compilation
+- Vite production build
+
+### 3. Android validation
+
+The Android app currently uses build validation as the main safety check:
+
+```powershell
+cd apps/driveguard-android
+.\gradlew.bat app:assembleDebug
+```
+
+This validates:
+
+- Kotlin compilation
+- Compose compilation
+- Room / WorkManager / CameraX integration at build time
+
+## Recommended Demo Order
+
+If you want to present the project clearly to someone else:
+
+1. show the web dashboard and the backend API docs
+2. run one browser upload or browser live demo
+3. open `Jobs`
+4. open `Session Detail`
+5. then show Android edge capture and explain that Android performs local suspicion before upload
 
 ## Current Limits
 
-- driver attention still relies on head pose and a simple downward gaze proxy, not full gaze tracking
-- Android risk object detection is intentionally narrow in v1 and currently focuses on phone and drink-related classes
-- scoring remains heuristic and is not statistically calibrated on a proprietary fleet dataset
+The repository is already coherent, but it is still a prototype. Important current limits:
+
+- scoring is still heuristic
 - backend storage is still local filesystem based
-- the project does not yet include authentication, fleet management, or multi-tenant controls
+- there is no authentication or multi-tenant model yet
+- Android uses `fallbackToDestructiveMigration()` for Room at this stage
+- the web project does not yet have a dedicated automated test suite
+- Android object detection is intentionally narrow in v1
+- driver attention still uses simplified proxies, not full gaze tracking
 
 ## Additional Docs
 
-- Android client details: `apps/driveguard-android/README.md`
-- Web dashboard details: `apps/driveguard-web/README.md`
+- Android details: `apps/driveguard-android/README.md`
+- Web details: `apps/driveguard-web/README.md`
 
-## Development Notes
+## In One Sentence
 
-- the repository started from a simple YOLO webcam detector and was progressively refactored into a broader product prototype
-- the codebase is intentionally explicit and modular so each layer can be understood and evolved independently
-- the current repo now demonstrates both cloud-style orchestration and edge-style local pre-triage in the same project
+DriveGuard AI is a prototype driver monitoring platform that can analyze video locally, orchestrate backend review flows, and now perform Android edge pre-triage before sending only useful clips to the server.
