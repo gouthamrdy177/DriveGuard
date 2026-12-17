@@ -60,12 +60,19 @@ def enqueue_analysis_job(job_id: str, config_path: str = "config.toml") -> Optio
     return job.id
 
 
-def request_job_cancel(job_id: str, config_path: str = "config.toml") -> bool:
+def request_job_cancel(
+    job_id: str,
+    config_path: str = "config.toml",
+    tenant_id: Optional[str] = None,
+) -> bool:
     with session_scope(config_path) as session:
+        if tenant_id is not None:
+            session.info["tenant_id"] = tenant_id
         repository = AnalysisJobRepository(session)
         job = repository.get(job_id)
         if job is None:
             raise ValueError(f"Analysis job '{job_id}' does not exist.")
+        session.info["tenant_id"] = job.tenant_id
 
         if job.status in {"completed", "failed", "canceled"}:
             return False
@@ -94,6 +101,7 @@ def process_analysis_job(job_id: str, config_path: str = "config.toml", stop_eve
         job = repository.get(job_id)
         if job is None:
             raise ValueError(f"Analysis job '{job_id}' does not exist.")
+        session.info["tenant_id"] = job.tenant_id
 
         if job.status == "canceled" or job.cancel_requested:
             _mark_job_canceled(job, "Analysis canceled before processing started.")

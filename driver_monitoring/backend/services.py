@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -43,6 +44,10 @@ class BackendValidationError(ValueError):
     pass
 
 
+class UploadTooLargeError(ValueError):
+    pass
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -59,19 +64,28 @@ def store_uploaded_video(
 ) -> UploadedVideo:
     app_config = load_app_config(config_path)
     uploads_directory = Path(normalize_backend_path(app_config.backend.uploads_directory))
-    uploads_directory.mkdir(parents=True, exist_ok=True)
+    uploads_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     safe_name = Path(upload.filename or "video.bin").name
-    stored_path = uploads_directory / f"upload_{uuid4()}_{safe_name}"
+    stored_path = uploads_directory / f"{uuid4().hex}.video"
 
     size_bytes = 0
-    with stored_path.open("wb") as destination:
-        while True:
-            chunk = upload.file.read(1024 * 1024)
-            if not chunk:
-                break
-            size_bytes += len(chunk)
-            destination.write(chunk)
+    descriptor = os.open(stored_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as destination:
+            while True:
+                chunk = upload.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > app_config.backend.max_upload_bytes:
+                    raise UploadTooLargeError(
+                        f"Upload exceeds the {app_config.backend.max_upload_bytes}-byte limit."
+                    )
+                destination.write(chunk)
+    except Exception:
+        stored_path.unlink(missing_ok=True)
+        raise
 
     video = UploadedVideo(
         original_filename=safe_name,

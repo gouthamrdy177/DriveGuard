@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Optional
 import tomllib
@@ -52,6 +53,13 @@ class BackendSettings:
     api_title: str
     api_version: str
     cors_origins: list[str]
+    auth_required: bool
+    oidc_issuer: str
+    oidc_audience: str
+    oidc_jwks_url: str
+    tenant_claim: str
+    max_upload_bytes: int
+    media_retention_days: int
 
 
 @dataclass
@@ -127,6 +135,21 @@ def load_app_config(config_path: str = "config.toml") -> AppConfig:
             api_title=str(backend_payload.get("api_title", "DriveGuard AI Backend")),
             api_version=str(backend_payload.get("api_version", "0.3.0")),
             cors_origins=_read_cors_origins(backend_payload.get("cors_origins")),
+            auth_required=_read_bool(
+                os.getenv("DRIVEGUARD_AUTH_REQUIRED", backend_payload.get("auth_required", False))
+            ),
+            oidc_issuer=os.getenv("DRIVEGUARD_OIDC_ISSUER", str(backend_payload.get("oidc_issuer", ""))).strip(),
+            oidc_audience=os.getenv(
+                "DRIVEGUARD_OIDC_AUDIENCE", str(backend_payload.get("oidc_audience", ""))
+            ).strip(),
+            oidc_jwks_url=os.getenv(
+                "DRIVEGUARD_OIDC_JWKS_URL", str(backend_payload.get("oidc_jwks_url", ""))
+            ).strip(),
+            tenant_claim=os.getenv(
+                "DRIVEGUARD_TENANT_CLAIM", str(backend_payload.get("tenant_claim", "tenant_id"))
+            ).strip(),
+            max_upload_bytes=int(backend_payload.get("max_upload_bytes", 104857600)),
+            media_retention_days=int(backend_payload.get("media_retention_days", 90)),
         ),
     )
 
@@ -156,3 +179,9 @@ def _read_cors_origins(raw_value: object) -> list[str]:
         values = [str(item).strip() for item in raw_value if str(item).strip()]
         return values or default_origins
     return default_origins
+
+
+def _read_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}

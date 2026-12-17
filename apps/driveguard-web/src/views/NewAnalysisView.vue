@@ -183,7 +183,7 @@ function openFirstSession(): void {
             </div>
             <SourceBadge :source-origin="uploadedVideo.source_origin" />
           </div>
-          <div class="small text-secondary mt-2 text-break">{{ uploadedVideo.stored_path }}</div>
+          <div class="small text-secondary mt-2">Stored privately on the backend.</div>
         </div>
 
         <div v-if="createdJob" class="soft-card rounded-4 p-3">

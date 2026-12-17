@@ -262,6 +262,34 @@ Current backend defaults include:
 - uploads directory: `backend_uploads`
 - artifacts directory: `backend_artifacts`
 - local web CORS: `http://localhost:5173` and `http://127.0.0.1:5173`
+- OIDC authentication disabled for local demos; tenant claim defaults to `tenant_id`
+- maximum upload size: 100 MiB
+- uploaded clips and report artifacts retention: 90 days
+
+### OIDC authentication and tenant isolation
+
+The API validates OIDC bearer tokens signed with RS256 against a configured JWKS URL. Set the issuer, audience, JWKS endpoint, and tenant claim before enabling authentication:
+
+```bash
+export DRIVEGUARD_ENV=production
+export DRIVEGUARD_AUTH_REQUIRED=true
+export DRIVEGUARD_OIDC_ISSUER="https://identity.example.com/"
+export DRIVEGUARD_OIDC_AUDIENCE="driveguard-api"
+export DRIVEGUARD_OIDC_JWKS_URL="https://identity.example.com/.well-known/jwks.json"
+export DRIVEGUARD_TENANT_CLAIM="tenant_id"
+```
+
+Tokens must include valid `iss`, `aud`, `exp`, `sub`, and the configured tenant claim. Tenant IDs are applied to every persisted API entity and queries are scoped automatically. Existing rows migrate to tenant `default`; map migrated users to that tenant or backfill their rows before enabling production access.
+
+In production mode, the API rejects direct server filesystem paths for analysis jobs and disables the development-only immediate-analysis endpoints. `/health` remains public and does not return the database URL. Uploads use random private filenames, restrictive file permissions, and a configurable size limit; API responses do not disclose backend filesystem paths.
+
+The retention command removes expired uploaded clips and report files while retaining analysis metadata. Schedule it daily with the deployment's scheduler:
+
+```bash
+python -m driver_monitoring.backend.retention --config config.toml
+```
+
+`media_retention_days` defaults to 90 and `max_upload_bytes` defaults to 104857600. The current web and Android clients do not yet perform OIDC sign-in, so they need an OIDC login/token integration before they can use a backend with authentication enabled.
 
 ## Quick Start
 
@@ -270,7 +298,7 @@ If you want the fastest meaningful demo, start with the backend + web dashboard.
 ### 1. Install Python dependencies
 
 ```bash
-python -m pip install ultralytics opencv-python pillow deep-sort-realtime mediapipe fastapi uvicorn sqlalchemy redis rq python-multipart httpx
+python -m pip install ultralytics opencv-python pillow deep-sort-realtime mediapipe fastapi uvicorn sqlalchemy redis rq python-multipart httpx "PyJWT[crypto]"
 ```
 
 ### 2. Start the backend

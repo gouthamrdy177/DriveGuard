@@ -8,6 +8,8 @@ from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Te
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
+from driver_monitoring.backend.tenancy import TenantScoped
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -21,7 +23,7 @@ class Base(DeclarativeBase):
     pass
 
 
-class UploadedVideo(Base):
+class UploadedVideo(TenantScoped, Base):
     __tablename__ = "uploaded_videos"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -35,7 +37,7 @@ class UploadedVideo(Base):
     edge_events: Mapped[list["EdgeEvent"]] = relationship(back_populates="uploaded_video")
 
 
-class AnalysisJob(Base):
+class AnalysisJob(TenantScoped, Base):
     __tablename__ = "analysis_jobs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -73,7 +75,7 @@ class AnalysisJob(Base):
     edge_events: Mapped[list["EdgeEvent"]] = relationship(back_populates="analysis_job")
 
 
-class AnalysisSession(Base):
+class AnalysisSession(TenantScoped, Base):
     __tablename__ = "analysis_sessions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -100,7 +102,7 @@ class AnalysisSession(Base):
     edge_events: Mapped[list["EdgeEvent"]] = relationship(back_populates="analysis_session")
 
 
-class Incident(Base):
+class Incident(TenantScoped, Base):
     __tablename__ = "incidents"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -117,7 +119,7 @@ class Incident(Base):
     session: Mapped[AnalysisSession] = relationship(back_populates="incidents")
 
 
-class ReportArtifact(Base):
+class ReportArtifact(TenantScoped, Base):
     __tablename__ = "report_artifacts"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -131,7 +133,7 @@ class ReportArtifact(Base):
     session: Mapped[Optional[AnalysisSession]] = relationship(back_populates="artifacts")
 
 
-class Device(Base):
+class Device(TenantScoped, Base):
     __tablename__ = "devices"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -151,7 +153,7 @@ class Device(Base):
     )
 
 
-class DeviceSession(Base):
+class DeviceSession(TenantScoped, Base):
     __tablename__ = "device_sessions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -171,7 +173,7 @@ class DeviceSession(Base):
     )
 
 
-class EdgeEvent(Base):
+class EdgeEvent(TenantScoped, Base):
     __tablename__ = "edge_events"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)

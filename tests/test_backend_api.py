@@ -2,16 +2,24 @@ from __future__ import annotations
 
 import importlib
 import os
+import stat
 import tempfile
 import textwrap
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import jwt
 from fastapi.testclient import TestClient
+from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy import inspect, text
 
 from driver_monitoring.backend.database import get_database_runtime, init_database
+from driver_monitoring.backend.auth import Principal, current_principal
+from driver_monitoring.backend.models import AnalysisJob, ReportArtifact, UploadedVideo
+from driver_monitoring.backend.retention import cleanup_expired_media
 from driver_monitoring.reporting import BatchReport, IncidentRecord, SessionReport
 from driver_monitoring.runner import RunResult
 from driver_monitoring.scoring import ScoreResult
@@ -100,6 +108,169 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
         self.assertEqual(payload["source_origin"], "web_live")
+        self.assertNotIn("stored_path", payload)
+        with get_database_runtime(str(self.config_path)).session_factory() as db_session:
+            stored_video = db_session.get(UploadedVideo, payload["id"])
+            self.assertIsNotNone(stored_video)
+            self.assertNotEqual(Path(stored_video.stored_path).name, "demo.webm")
+            self.assertEqual(stat.S_IMODE(Path(stored_video.stored_path).stat().st_mode), 0o600)
+
+    def test_auth_required_rejects_requests_without_a_bearer_token(self) -> None:
+        config = self.config_path.read_text(encoding="utf-8")
+        config = config.replace('api_version = "test"', 'api_version = "test"\nauth_required = true')
+        self.config_path.write_text(config, encoding="utf-8")
+
+        response = self.client.get("/analysis-jobs")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_oidc_token_requires_valid_issuer_audience_and_tenant_claim(self) -> None:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        token = jwt.encode(
+            {
+                "iss": "https://issuer.example/",
+                "aud": "driveguard-test",
+                "sub": "driver-1",
+                "tenant_id": "fleet-1",
+                "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+            },
+            private_key,
+            algorithm="RS256",
+        )
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "DRIVEGUARD_AUTH_REQUIRED": "true",
+                    "DRIVEGUARD_OIDC_ISSUER": "https://issuer.example/",
+                    "DRIVEGUARD_OIDC_AUDIENCE": "driveguard-test",
+                    "DRIVEGUARD_OIDC_JWKS_URL": "https://issuer.example/.well-known/jwks.json",
+                },
+            ),
+            patch("driver_monitoring.backend.auth._jwks_client") as jwks_client,
+        ):
+            jwks_client.return_value.get_signing_key_from_jwt.return_value.key = public_key
+            principal = current_principal(credentials)
+
+        self.assertEqual(principal, Principal(subject="driver-1", tenant_id="fleet-1"))
+
+    def test_tenant_cannot_use_another_tenants_uploaded_video(self) -> None:
+        self.api_module.app.dependency_overrides[current_principal] = lambda: Principal(
+            subject="driver-a",
+            tenant_id="fleet-a",
+        )
+        upload_response = self.client.post(
+            "/videos",
+            files={"file": ("demo.mp4", b"private fleet video", "video/mp4")},
+        )
+        self.assertEqual(upload_response.status_code, 200, upload_response.text)
+        video_id = upload_response.json()["id"]
+
+        self.api_module.app.dependency_overrides[current_principal] = lambda: Principal(
+            subject="driver-b",
+            tenant_id="fleet-b",
+        )
+        response = self.client.post(
+            "/analysis-jobs",
+            json={
+                "source_type": "video",
+                "source_origin": "web_upload",
+                "source_paths": [],
+                "uploaded_video_ids": [video_id],
+                "config_path": str(self.config_path),
+            },
+        )
+
+        self.assertEqual(response.status_code, 400, response.text)
+        self.api_module.app.dependency_overrides.clear()
+
+    def test_existing_database_without_tenant_columns_migrates(self) -> None:
+        runtime = get_database_runtime(str(self.config_path))
+        tables = (
+            "uploaded_videos",
+            "analysis_jobs",
+            "analysis_sessions",
+            "incidents",
+            "report_artifacts",
+            "devices",
+            "device_sessions",
+            "edge_events",
+        )
+        with runtime.engine.begin() as connection:
+            for table in tables:
+                connection.execute(text(f"DROP INDEX IF EXISTS ix_{table}_tenant_id"))
+                connection.execute(text(f"ALTER TABLE {table} DROP COLUMN tenant_id"))
+
+        init_database(str(self.config_path))
+
+        inspector = inspect(runtime.engine)
+        for table in tables:
+            self.assertIn("tenant_id", {column["name"] for column in inspector.get_columns(table)})
+
+    def test_upload_size_limit_removes_partial_file(self) -> None:
+        config = self.config_path.read_text(encoding="utf-8")
+        config = config.replace('api_version = "test"', 'api_version = "test"\nmax_upload_bytes = 4')
+        self.config_path.write_text(config, encoding="utf-8")
+
+        response = self.client.post(
+            "/videos",
+            files={"file": ("too-large.mp4", b"12345", "video/mp4")},
+        )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list((self.temp_path / "uploads").iterdir()), [])
+
+    def test_retention_deletes_expired_uploads_and_artifacts(self) -> None:
+        config = self.config_path.read_text(encoding="utf-8")
+        config = config.replace('api_version = "test"', 'api_version = "test"\nmedia_retention_days = 1')
+        self.config_path.write_text(config, encoding="utf-8")
+        upload_response = self.client.post(
+            "/videos",
+            files={"file": ("expired.mp4", b"expired clip", "video/mp4")},
+        )
+        self.assertEqual(upload_response.status_code, 200, upload_response.text)
+
+        with get_database_runtime(str(self.config_path)).session_factory() as db_session:
+            video = db_session.get(UploadedVideo, upload_response.json()["id"])
+            self.assertIsNotNone(video)
+            upload_path = Path(video.stored_path)
+            artifact_path = self.temp_path / "artifacts" / "expired.json"
+            artifact_path.parent.mkdir(parents=True, exist_ok=True)
+            artifact_path.write_text("{}", encoding="utf-8")
+            job = AnalysisJob(
+                status="completed",
+                source_type="video",
+                source_origin="web_upload",
+                config_path=str(self.config_path),
+            )
+            db_session.add(job)
+            db_session.flush()
+            artifact = ReportArtifact(
+                job_id=job.id,
+                artifact_type="session_json",
+                path=str(artifact_path),
+            )
+            expired_at = datetime.now(timezone.utc) - timedelta(days=2)
+            video.created_at = expired_at
+            job.created_at = expired_at
+            artifact.created_at = expired_at
+            db_session.add(artifact)
+            db_session.flush()
+            db_session.commit()
+
+        result = cleanup_expired_media(str(self.config_path))
+
+        self.assertEqual(result, {"uploads": 1, "artifacts": 1})
+        self.assertFalse(upload_path.exists())
+        self.assertFalse(artifact_path.exists())
 
     def test_job_creation_persists_completed_job_and_session(self) -> None:
         source_path = str(self.temp_path / "clip.mp4")
@@ -179,7 +350,9 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(persisted_job["sessions"][0]["source_origin"], "web_upload")
         self.assertEqual(persisted_job["progress_phase"], "completed")
         self.assertEqual(persisted_job["progress_percent"], 100.0)
-        self.assertTrue(persisted_job["batch_report_export_path"].endswith("batch.json"))
+        self.assertNotIn("batch_report_export_path", persisted_job)
+        self.assertNotIn("config_path", persisted_job)
+        self.assertNotIn("source_paths", persisted_job)
         self.assertIn("artifacts", persisted_job)
 
         jobs_response = self.client.get("/analysis-jobs?limit=20")
@@ -192,9 +365,9 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(sessions_response.status_code, 200)
         sessions_payload = sessions_response.json()
         self.assertEqual(sessions_payload["total"], 1)
-        self.assertEqual(sessions_payload["items"][0]["source_name"], source_path)
-        self.assertTrue(sessions_payload["items"][0]["export_json_path"].endswith("session.json"))
-        self.assertIn(self.temp_path.joinpath("artifacts").name, sessions_payload["items"][0]["export_json_path"])
+        self.assertEqual(sessions_payload["items"][0]["source_name"], Path(source_path).name)
+        self.assertNotIn("export_json_path", sessions_payload["items"][0])
+        self.assertNotIn("path", sessions_payload["items"][0]["artifacts"][0])
 
         incidents_response = self.client.get(f"/sessions/{sessions_payload['items'][0]['id']}/incidents")
         self.assertEqual(incidents_response.status_code, 200)
@@ -265,6 +438,10 @@ class BackendApiTests(unittest.TestCase):
         )
         self.assertEqual(upload_response.status_code, 200, upload_response.text)
         uploaded_video = upload_response.json()
+        with get_database_runtime(str(self.config_path)).session_factory() as db_session:
+            stored_video = db_session.get(UploadedVideo, uploaded_video["id"])
+            self.assertIsNotNone(stored_video)
+            stored_video_path = stored_video.stored_path
 
         edge_event_response = self.client.put(
             "/mobile/edge-events/edge-event-1",
@@ -298,7 +475,7 @@ class BackendApiTests(unittest.TestCase):
         batch_json.write_text("{}", encoding="utf-8")
 
         fake_report = SessionReport(
-            source_name=uploaded_video["stored_path"],
+            source_name=stored_video_path,
             frame_count=18,
             duration_seconds=6.5,
             score_result=ScoreResult(score=76, penalties={"PHONE_USE": 24}),
@@ -306,7 +483,7 @@ class BackendApiTests(unittest.TestCase):
                 IncidentRecord(
                     event_type="PHONE_USE",
                     event_key="PHONE_USE:android:1",
-                    source_name=uploaded_video["stored_path"],
+                    source_name=stored_video_path,
                     started_at_seconds=1.0,
                     ended_at_seconds=3.4,
                     max_severity=24,

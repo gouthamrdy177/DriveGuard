@@ -188,7 +188,7 @@ onMounted(() => {
           <div class="soft-card rounded-4 p-3">
             <div class="fw-semibold mb-2">Session provenance</div>
             <div class="small text-secondary">{{ session.source_name }}</div>
-            <div class="small text-secondary mt-2 text-break">{{ session.source_path ?? "Uploaded source" }}</div>
+            <div class="small text-secondary mt-2">Source: {{ session.source_origin }}</div>
           </div>
         </div>
       </div>
@@ -290,7 +290,6 @@ onMounted(() => {
             <div v-for="artifact in session.artifacts" :key="artifact.id" class="artifact-row">
               <div>
                 <div class="fw-semibold small">{{ artifact.artifact_type }}</div>
-                <div class="small text-secondary text-break">{{ artifact.path }}</div>
               </div>
             </div>
           </div>

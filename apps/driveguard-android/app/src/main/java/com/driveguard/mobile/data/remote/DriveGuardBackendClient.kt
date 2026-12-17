@@ -161,7 +161,6 @@ class DriveGuardBackendClient(
             UploadedVideoPayload(
                 id = json.getString("id"),
                 originalFilename = json.getString("original_filename"),
-                storedPath = json.getString("stored_path"),
                 sourceOrigin = json.getString("source_origin"),
                 sizeBytes = json.optLong("size_bytes", clipFile.length()),
             )
@@ -292,7 +291,6 @@ data class EdgeEventResponse(
 data class UploadedVideoPayload(
     val id: String,
     val originalFilename: String,
-    val storedPath: String,
     val sourceOrigin: String,
     val sizeBytes: Long,
 )

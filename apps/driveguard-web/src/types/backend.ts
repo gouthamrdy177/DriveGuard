@@ -1,13 +1,11 @@
 export interface HealthDto {
   status: string;
   queue_backend: string;
-  database_url: string;
 }
 
 export interface UploadedVideoDto {
   id: string;
   original_filename: string;
-  stored_path: string;
   source_origin: string;
   content_type: string | null;
   size_bytes: number;
@@ -79,7 +77,6 @@ export interface ReportArtifactDto {
   job_id: string;
   session_id: string | null;
   artifact_type: string;
-  path: string;
   created_at: string;
 }
 
@@ -100,16 +97,12 @@ export interface AnalysisSessionDto {
   id: string;
   job_id: string;
   source_name: string;
-  source_path: string | null;
   source_origin: string;
   frame_count: number;
   duration_seconds: number;
   score: number;
   penalties: Record<string, number>;
   event_counts: Record<string, number>;
-  output_directory: string;
-  export_json_path: string | null;
-  export_csv_path: string | null;
   created_at: string;
   incidents: IncidentDto[];
   artifacts: ReportArtifactDto[];
@@ -120,9 +113,7 @@ export interface AnalysisJobDto {
   status: string;
   source_type: string;
   source_origin: string;
-  source_paths: string[];
   uploaded_video_ids: string[];
-  config_path: string;
   queue_job_id: string | null;
   error_message: string | null;
   cancel_requested: boolean;
@@ -135,7 +126,6 @@ export interface AnalysisJobDto {
   total_sources: number;
   total_incidents: number;
   average_score: number;
-  batch_report_export_path: string | null;
   created_at: string;
   started_at: string | null;
   completed_at: string | null;

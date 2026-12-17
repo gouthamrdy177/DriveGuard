@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
+from driver_monitoring.backend.auth import Principal, current_principal
 from driver_monitoring.backend.database import get_database_runtime, init_database, load_backend_config
 from driver_monitoring.backend.jobs import enqueue_analysis_job, request_job_cancel
 from driver_monitoring.backend.repositories import AnalysisJobRepository
@@ -33,6 +34,7 @@ from driver_monitoring.backend.schemas import (
 )
 from driver_monitoring.backend.services import (
     BackendValidationError,
+    UploadTooLargeError,
     build_session_edge_summary,
     create_analysis_job,
     store_uploaded_video,
@@ -50,6 +52,12 @@ def _config_path() -> str:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> Iterator[None]:
+    backend = load_backend_config(_config_path()).backend
+    if os.getenv("DRIVEGUARD_ENV", "development").lower() == "production":
+        if not backend.auth_required or not backend.oidc_issuer or not backend.oidc_audience or not backend.oidc_jwks_url:
+            raise RuntimeError("Production mode requires OIDC authentication with issuer, audience, and JWKS URL.")
+    if backend.max_upload_bytes <= 0 or backend.media_retention_days <= 0:
+        raise RuntimeError("Upload size and media retention settings must be positive.")
     init_database(_config_path())
     yield
 
@@ -71,9 +79,10 @@ app.add_middleware(
 )
 
 
-def get_db() -> Iterator[Session]:
+def get_db(principal: Principal = Depends(current_principal)) -> Iterator[Session]:
     runtime = get_database_runtime(_config_path())
     session = runtime.session_factory()
+    session.info["tenant_id"] = principal.tenant_id
     try:
         yield session
         session.commit()
@@ -105,7 +114,10 @@ def upload_video(
     source_origin: str = Form(default="web_upload"),
     session: Session = Depends(get_db),
 ) -> UploadedVideoDto:
-    stored_video = store_uploaded_video(session, file, _config_path(), source_origin=source_origin)
+    try:
+        stored_video = store_uploaded_video(session, file, _config_path(), source_origin=source_origin)
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     return UploadedVideoDto.model_validate(stored_video)
 
 
@@ -171,8 +183,16 @@ def upsert_mobile_edge_event(
 )
 def create_analysis_job_endpoint(
     request: CreateAnalysisJobRequestDto,
+    principal: Principal = Depends(current_principal),
     session: Session = Depends(get_db),
 ) -> AnalysisJobDto:
+    if load_backend_config(_config_path()).backend.auth_required:
+        if request.source_paths:
+            raise HTTPException(
+                status_code=400,
+                detail="Authenticated jobs must use uploaded video ids, not server filesystem paths.",
+            )
+        request = request.model_copy(update={"config_path": _config_path()})
     try:
         job = create_analysis_job(session, request)
         session.commit()
@@ -234,7 +254,7 @@ def cancel_analysis_job(job_id: str, session: Session = Depends(get_db)) -> Anal
     if job is None:
         raise HTTPException(status_code=404, detail="Analysis job not found.")
 
-    request_job_cancel(job_id, _config_path())
+    request_job_cancel(job_id, _config_path(), tenant_id=session.info["tenant_id"])
     session.expire_all()
     refreshed_job = AnalysisJobRepository(session).get(job_id)
     if refreshed_job is None:
@@ -327,7 +347,7 @@ def get_report_artifact(artifact_id: str, session: Session = Depends(get_db)) ->
     tags=["system"],
     summary="Inspect queue configuration",
 )
-def queue_metadata() -> QueueMetadataDto:
+def queue_metadata(_: Principal = Depends(current_principal)) -> QueueMetadataDto:
     backend = load_backend_config(_config_path()).backend
     return QueueMetadataDto(
         backend=backend.queue_backend,
@@ -342,7 +362,12 @@ def queue_metadata() -> QueueMetadataDto:
     tags=["dev"],
     summary="Run immediate single-video analysis without persistence",
 )
-def analyze_video_endpoint(request: AnalyzeVideoRequestDto) -> BatchReportDto:
+def analyze_video_endpoint(
+    request: AnalyzeVideoRequestDto,
+    _: Principal = Depends(current_principal),
+) -> BatchReportDto:
+    if os.getenv("DRIVEGUARD_ENV", "development").lower() == "production":
+        raise HTTPException(status_code=404, detail="Not found.")
     result = analyze_video(request.video_path, request.config_path)
     return result.batch_report_dto
 
@@ -353,6 +378,11 @@ def analyze_video_endpoint(request: AnalyzeVideoRequestDto) -> BatchReportDto:
     tags=["dev"],
     summary="Run immediate batch analysis without persistence",
 )
-def analyze_batch_endpoint(request: AnalyzeBatchRequestDto) -> BatchReportDto:
+def analyze_batch_endpoint(
+    request: AnalyzeBatchRequestDto,
+    _: Principal = Depends(current_principal),
+) -> BatchReportDto:
+    if os.getenv("DRIVEGUARD_ENV", "development").lower() == "production":
+        raise HTTPException(status_code=404, detail="Not found.")
     result = analyze_batch(request.video_paths, request.config_path)
     return result.batch_report_dto

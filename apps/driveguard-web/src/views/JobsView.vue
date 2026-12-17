@@ -22,7 +22,8 @@ const filteredJobs = computed(() => {
     const matchesSource = !sourceFilter.value || job.source_origin === sourceFilter.value;
     const haystack = [
       job.id,
-      job.source_paths[0] ?? "",
+      job.source_origin,
+      job.source_type,
       job.progress_phase,
       job.progress_message ?? "",
     ]

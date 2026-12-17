@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 
 class ApiMessageDto(BaseModel):
@@ -17,7 +18,7 @@ class UploadedVideoDto(BaseModel):
 
     id: str
     original_filename: str
-    stored_path: str
+    stored_path: str = Field(exclude=True)
     source_origin: str
     content_type: Optional[str]
     size_bytes: int
@@ -166,7 +167,7 @@ class ReportArtifactDto(BaseModel):
     job_id: str
     session_id: Optional[str]
     artifact_type: str
-    path: str
+    path: str = Field(exclude=True)
     created_at: datetime
 
 
@@ -184,6 +185,10 @@ class IncidentDto(BaseModel):
     occurrences: int
     last_message: str
 
+    @field_serializer("source_name")
+    def serialize_source_name(self, value: str) -> str:
+        return Path(value).name
+
 
 class AnalysisSessionDto(BaseModel):
     model_config = ConfigDict(from_attributes=True, extra="forbid")
@@ -191,19 +196,23 @@ class AnalysisSessionDto(BaseModel):
     id: str
     job_id: str
     source_name: str
-    source_path: Optional[str]
+    source_path: Optional[str] = Field(exclude=True)
     source_origin: str
     frame_count: int
     duration_seconds: float
     score: int
     penalties: dict[str, int]
     event_counts: dict[str, int]
-    output_directory: str
-    export_json_path: Optional[str]
-    export_csv_path: Optional[str]
+    output_directory: str = Field(exclude=True)
+    export_json_path: Optional[str] = Field(exclude=True)
+    export_csv_path: Optional[str] = Field(exclude=True)
     created_at: datetime
     incidents: list[IncidentDto] = Field(default_factory=list)
     artifacts: list[ReportArtifactDto] = Field(default_factory=list)
+
+    @field_serializer("source_name")
+    def serialize_source_name(self, value: str) -> str:
+        return Path(value).name
 
 
 class AnalysisJobDto(BaseModel):
@@ -213,9 +222,9 @@ class AnalysisJobDto(BaseModel):
     status: str
     source_type: str
     source_origin: str
-    source_paths: list[str]
+    source_paths: list[str] = Field(exclude=True)
     uploaded_video_ids: list[str]
-    config_path: str
+    config_path: str = Field(exclude=True)
     queue_job_id: Optional[str]
     error_message: Optional[str]
     cancel_requested: bool
@@ -228,7 +237,7 @@ class AnalysisJobDto(BaseModel):
     total_sources: int
     total_incidents: int
     average_score: float
-    batch_report_export_path: Optional[str]
+    batch_report_export_path: Optional[str] = Field(exclude=True)
     created_at: datetime
     started_at: Optional[datetime]
     completed_at: Optional[datetime]
@@ -266,4 +275,4 @@ class HealthDto(BaseModel):
 
     status: str
     queue_backend: str
-    database_url: str
+    database_url: str = Field(exclude=True)

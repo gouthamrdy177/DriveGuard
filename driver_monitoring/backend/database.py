@@ -6,12 +6,27 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import Index, create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from driver_monitoring.backend.models import Base
 from driver_monitoring.config import AppConfig, load_app_config
+
+_TENANT_TABLES = (
+    "uploaded_videos",
+    "analysis_jobs",
+    "analysis_sessions",
+    "incidents",
+    "report_artifacts",
+    "devices",
+    "device_sessions",
+    "edge_events",
+)
+_TENANT_INDEXES = tuple(
+    Index(f"ix_{table_name}_tenant_id", Base.metadata.tables[table_name].c.tenant_id)
+    for table_name in _TENANT_TABLES
+)
 
 
 @dataclass(frozen=True)
@@ -44,9 +59,30 @@ def get_database_runtime(config_path: str = "config.toml") -> DatabaseRuntime:
 
 def init_database(config_path: str = "config.toml") -> None:
     runtime = get_database_runtime(config_path)
+    _ensure_tenant_columns(runtime.engine)
     Base.metadata.create_all(runtime.engine)
     _ensure_analysis_job_progress_columns(runtime.engine)
     _ensure_source_origin_columns(runtime.engine)
+
+
+def _ensure_tenant_columns(engine: Engine) -> None:
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+    with engine.begin() as connection:
+        for table_name in _TENANT_TABLES:
+            if table_name not in table_names:
+                continue
+            columns = {column["name"] for column in inspector.get_columns(table_name)}
+            if "tenant_id" not in columns:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {table_name} ADD COLUMN tenant_id "
+                        "VARCHAR(128) NOT NULL DEFAULT 'default'"
+                    )
+                )
+    for index in _TENANT_INDEXES:
+        if index.table.name in table_names:
+            index.create(engine, checkfirst=True)
 
 
 def _ensure_analysis_job_progress_columns(engine: Engine) -> None:
